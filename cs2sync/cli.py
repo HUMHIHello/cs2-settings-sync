@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__, AI_AUTHOR, APP_NAME, APP_NAME_EN, archive, menu, report, reset, sync, ui
+from . import __version__, AI_AUTHOR, APP_NAME, APP_NAME_EN, archive, menu, opener, report, reset, sync, ui
 from .app import App
 from .errors import ToolError, UserAbort
 
@@ -80,6 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_archive.add_argument("--rollback", metavar="NAME", help="用指定归档回退（目录名或其前缀）")
     p_archive.add_argument("--delete", metavar="NAME", help="删除指定归档（需二次确认）")
 
+    p_open = subparsers.add_parser(
+        "open", parents=[common], help="用文件管理器打开 Steam userdata，查看是否写入成功"
+    )
+    p_open.add_argument("--account", metavar="ID", help="直接打开该账号的 730 文件夹")
+
     subparsers.add_parser("help", parents=[common], help="使用说明")
 
     p_reset = subparsers.add_parser("reset", parents=[common], help="重置：清空设置数据 / 配置 / 日志")
@@ -124,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
             return report.print_status(app)
         if command == "doctor":
             return report.print_doctor(app)
+        if command == "open":
+            return opener.open_userdata(app, getattr(args, "account", None))
         if command == "help":
             return report.print_help()
         if command == "archive":

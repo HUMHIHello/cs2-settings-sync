@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import __version__, AI_AUTHOR, APP_NAME, APP_NAME_EN, archive, paths, report, reset, ui, util
+from . import __version__, AI_AUTHOR, APP_NAME, APP_NAME_EN, archive, opener, paths, report, reset, ui, util
 from .errors import ToolError, UserAbort
 from . import sync
 
@@ -23,6 +23,7 @@ MENU_ITEMS = [
     ("7", "设置", "路径 / 覆盖策略 / 指纹规则 / 说明文字"),
     ("8", "体检", "列出 730 文件与指纹规则"),
     ("9", "说明", "使用说明与云同步风险"),
+    ("O", "目录", "打开 userdata，查看账号 730 里是否写入了标记"),
     ("R", "重置", "清空设置数据 / 配置 / 日志（可只清一部分）"),
     ("0", "退出", ""),
 ]
@@ -72,6 +73,8 @@ def run(app) -> int:
                 report.print_doctor(app)
             elif choice == "9":
                 report.print_help()
+            elif choice.lower() == "o":
+                opener.open_userdata(app, ask=True)
             elif choice.lower() in ("r", "reset"):
                 if reset.menu(app):
                     ui.info("重置完成，请重新打开工具。")

@@ -7,15 +7,17 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from cs2sync import archive, config, fingerprint, fsutil, markers, reset, util  # noqa: E402
+from cs2sync import archive, config, fingerprint, fsutil, markers, opener, reset, sync, util  # noqa: E402
 from cs2sync.accounts import Account, VoteGroup, vote  # noqa: E402
 from cs2sync.fingerprint import Fingerprint  # noqa: E402
 
@@ -690,6 +692,88 @@ class ManifestTest(unittest.TestCase):
             path = root / "manifest.json"
             path.write_text(json.dumps({"fingerprint": "not-a-hash"}), encoding="utf-8")
             self.assertIsNone(manifest_mod.load(path))
+
+
+class OpenerTest(unittest.TestCase):
+    """打开 userdata / 账号 730，便于确认是否写入成功。"""
+
+    @staticmethod
+    def _app(userdata: Path):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(config=SimpleNamespace(userdata=userdata))
+
+    def test_open_folder_missing_path(self) -> None:
+        with temp_dir() as root:
+            self.assertFalse(opener.open_folder(root / "不存在"))
+
+    def test_account_folder_prefers_730(self) -> None:
+        with temp_dir() as root:
+            userdata = root / "userdata"
+            (userdata / "111/730").mkdir(parents=True)
+            (userdata / "222").mkdir()
+            self.assertEqual(opener.account_folder(userdata, "111"), userdata / "111/730")
+            self.assertEqual(opener.account_folder(userdata, "222"), userdata / "222")
+            self.assertIsNone(opener.account_folder(userdata, "333"))
+
+    def test_open_userdata_account(self) -> None:
+        with temp_dir() as root:
+            userdata = root / "userdata"
+            (userdata / "111/730").mkdir(parents=True)
+            calls: list[Path] = []
+            app = self._app(userdata)
+            with mock.patch.object(opener, "open_folder", side_effect=lambda p: calls.append(p) or True):
+                self.assertEqual(opener.open_userdata(app, "111"), 0)
+            self.assertEqual(calls, [userdata / "111/730"])
+
+    def test_open_userdata_then_pick_account_by_number(self) -> None:
+        with temp_dir() as root:
+            userdata = root / "userdata"
+            (userdata / "111/730").mkdir(parents=True)
+            write(userdata / "111/730/[2026-10-07]最后一次变更730(说明).txt", "")
+            calls: list[Path] = []
+            app = self._app(userdata)
+            with mock.patch.object(opener, "open_folder", side_effect=lambda p: calls.append(p) or True), \
+                 mock.patch.object(opener.ui, "ask", return_value="1"), \
+                 mock.patch.object(opener.ui, "input_exhausted", return_value=False), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(opener.open_userdata(app, ask=True), 0)
+            self.assertEqual(calls, [userdata, userdata / "111/730"])
+
+    def test_open_userdata_without_configured_path(self) -> None:
+        from types import SimpleNamespace
+
+        app = SimpleNamespace(config=SimpleNamespace(userdata=None))
+        self.assertEqual(opener.open_userdata(app), 1)
+
+
+class AfterSyncTipTest(unittest.TestCase):
+    """同步后必须提醒：启动游戏确认生效，没生效说明被云同步覆盖。"""
+
+    def _text(self, *, force: bool) -> str:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            sync.print_after_sync_tip(force=force)
+        return buffer.getvalue()
+
+    def test_normal_sync_tip(self) -> None:
+        text = self._text(force=False)
+        self.assertIn("启动 CS2", text)
+        self.assertIn("云同步覆盖", text)
+        self.assertIn("再同步一次", text)
+
+    def test_force_sync_tip(self) -> None:
+        text = self._text(force=True)
+        self.assertIn("启动 CS2", text)
+        self.assertIn("回退模式", text)
+
+
+class MenuTest(unittest.TestCase):
+    def test_menu_has_open_entry(self) -> None:
+        from cs2sync import menu
+
+        keys = {key for key, _, _ in menu.MENU_ITEMS}
+        self.assertIn("O", keys)
 
 
 if __name__ == "__main__":

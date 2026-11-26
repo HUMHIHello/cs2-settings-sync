@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import accounts as accounts_mod
-from . import archive, fingerprint, fsutil, markers, ui, util
+from . import archive, fingerprint, fsutil, markers, opener, ui, util
 from .accounts import Account, VoteGroup
 from .errors import ToolError, UserAbort
 from .fingerprint import Fingerprint
@@ -408,9 +408,35 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
     else:
         ui.blank()
         ui.warn("Steam 云同步会在启动游戏时用云端设置覆盖本地设置，而且通常会自动重新开启。")
-        ui.info("本工具不依赖关闭云同步：被云覆盖的账号会成为内容少数派，下次同步会再以「最新设置」为准覆盖回来。")
+
+    print_after_sync_tip(force=force)
+    _offer_open_userdata(app, auto=auto)
 
     return exit_code
+
+
+def print_after_sync_tip(*, force: bool) -> None:
+    """同步结束后提醒：去游戏里确认设置是否生效。"""
+    ui.blank()
+    ui.section("同步后请确认")
+    ui.info("现在可以启动 CS2，进游戏确认设置是否真的生效（灵敏度、准星、键位、分辨率等）。")
+    ui.warn("如果设置没有生效，说明这次写入被 Steam 云同步覆盖了：退出游戏后再同步一次即可。")
+    if force:
+        ui.warn("注意：这次是回退模式，没有更新「最新设置」；下次正常同步会再次用「最新设置」覆盖这些账号。")
+    else:
+        ui.info("本工具不依赖关闭云同步：被云覆盖的账号会成为内容少数派，下次同步会再以「最新设置」为准覆盖回来。")
+
+
+def _offer_open_userdata(app, *, auto: bool) -> None:
+    """交互模式下询问是否打开 userdata 查看写入结果（菜单 O 也能随时打开）。"""
+    if auto:
+        return
+    userdata = app.config.userdata
+    if userdata is None or not userdata.is_dir():
+        return
+    if not ui.confirm("是否现在打开 userdata 文件夹，查看写入结果？", default=False):
+        return
+    opener.open_userdata(app)
 
 
 def _finish_force(app, source: Source, *, auto: bool) -> int:
