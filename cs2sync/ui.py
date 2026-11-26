@@ -207,7 +207,7 @@ def ask(prompt: str, default: str | None = None) -> str:
 
 def confirm(prompt: str, *, default: bool = False) -> bool:
     """是/否确认，非法输入会重新询问；输入流结束时按“否”处理（安全优先）。"""
-    hint = "[Y/n]" if default else "[y/N]"
+    hint = "[Y/N]（回车=Y）" if default else "[Y/N]（回车=N）"
     while True:
         answer = _read_line(f"{prompt} {hint}: ")
         if answer is None:
@@ -220,7 +220,7 @@ def confirm(prompt: str, *, default: bool = False) -> bool:
             return True
         if answer in ("n", "no", "否", "取消"):
             return False
-        warn("请输入 y 或 n。")
+        warn("请输入 Y 或 N。")
 
 
 def choose(prompt: str, options: Sequence[str], *, default: int = 1) -> int:

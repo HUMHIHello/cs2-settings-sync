@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "steam_userdata": "",
   "dirs": {
     "latest": "设置数据/最新设置",
@@ -38,7 +38,7 @@
     ]
   },
   "marker": {
-    "filename_template": "{date}最后一次变更730({note}).txt",
+    "filename_template": "[{date}]最后一次变更730({note}).txt",
     "note": "灵敏度应为1.52 0.62"
   },
   "manifest": "manifest.json",

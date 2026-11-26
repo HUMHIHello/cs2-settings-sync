@@ -33,4 +33,5 @@ desktop.ini
 
 # 测试临时目录
 dev/tests/.tmp/
+.tmp-tests/
 

@@ -46,8 +46,8 @@ def print_status(app) -> int:
         "指纹",
         f"{base_fp.short} · {base_fp.file_count} 个文件 / {base_fp.key_count} 个设置项 · {util.format_size(base_fp.total_bytes)}",
     )
-    ui.detail("标记日期", (marker.date if marker else "") or (manifest.date if manifest else "") or "（无）")
-    ui.detail("说明", (marker.note if marker else "") or (manifest.note if manifest else "") or "（无）")
+    ui.detail("标记日期", util.date_label((marker.date if marker else "") or (manifest.date if manifest else "")))
+    ui.detail("说明", util.note_label((marker.note if marker else "") or (manifest.note if manifest else "")))
     if manifest is None:
         ui.warn("缺少 manifest.json：下次同步会要求确认基准")
     elif manifest.fingerprint == base_fp.digest:
@@ -79,7 +79,7 @@ def print_status(app) -> int:
         rows.append(
             [
                 account.account_id,
-                (account.date or "-") + ("*" if account.date_from_mtime else ""),
+                util.date_label(account.date, "-") + ("*" if account.date_from_mtime else ""),
                 account.fp.short,
                 relation,
                 str(account.fp.key_count),
@@ -103,19 +103,19 @@ def print_status(app) -> int:
         else:
             ui.detail(
                 "旧设置多数派",
-                f"{winner.date or '无日期'} · 指纹 {winner.short} · {winner.count} 个账号",
+                f"{util.date_label(winner.date, '无日期')} · 指纹 {winner.short} · {winner.count} 个账号",
             )
 
     ui.blank()
     ui.section("强制替换")
-    if app.force_dir.is_dir() and (app.force730.exists() or any(app.force_dir.glob("*.txt"))):
+    if app.force730.is_dir() or any(app.force_dir.glob("*.txt")):
         from . import archive, markers
 
         if archive.force_is_ready(app.force_dir):
-            marker = markers.best(app.force_dir)
+            marker = markers.best_with_legacy(app.force730, app.force_dir)
             force_fp = app.compute(app.force730)
             ui.warn("「强制替换」里有内容：下次同步会询问是否用它回退")
-            ui.detail("日期", (marker.date if marker else "") or "（无）")
+            ui.detail("日期", util.date_label(marker.date if marker else ""))
             ui.detail("指纹", f"{force_fp.short} · {force_fp.file_count} 个文件 / {force_fp.key_count} 个设置项")
         else:
             ui.warn("「强制替换」目录里有残留文件，但没有可用的 730")
@@ -130,7 +130,13 @@ def print_status(app) -> int:
         return 0
     ui.detail("数量", f"{len(entries)} 份")
     rows = [
-        [entry.name, entry.date or "-", entry.short, entry.source_account or "-", entry.note]
+        [
+            entry.name,
+            util.date_label(entry.date, "-"),
+            entry.short,
+            entry.source_account or "-",
+            util.note_label(entry.note, "-"),
+        ]
         for entry in entries[:8]
     ]
     ui.table(["归档目录", "日期", "指纹", "来源账号", "说明"], rows)
@@ -150,11 +156,11 @@ def print_archives(app) -> int:
         [
             str(index),
             entry.name,
-            entry.date or "-",
+            util.date_label(entry.date, "-"),
             entry.short,
             entry.source_account or "-",
             str(entry.file_count),
-            entry.note,
+            util.note_label(entry.note, "-"),
         ]
         for index, entry in enumerate(entries, start=1)
     ]
@@ -210,8 +216,17 @@ def print_doctor(app) -> int:
     ui.blank()
 
     rows = []
+    from . import markers
+
     for path in all_files:
         relative = path.relative_to(folder).as_posix()
+        try:
+            size = util.format_size(path.stat().st_size)
+        except OSError:
+            size = "-"
+        if path.parent == folder and markers.is_marker_name(path.name):
+            rows.append(["标记", relative, size, "-", "-"])
+            continue
         is_key = any(fp_mod.matches(relative, pattern) for pattern in include)
         is_excluded = any(fp_mod.matches(relative, pattern) for pattern in exclude)
         if is_key and not is_excluded:
@@ -226,15 +241,12 @@ def print_doctor(app) -> int:
             mark = "忽略"
             digest = "-"
             key_count = "-"
-        try:
-            size = util.format_size(path.stat().st_size)
-        except OSError:
-            size = "-"
         rows.append([mark, relative, size, key_count, digest])
     ui.table(["用途", "相对路径", "大小", "设置项", "哈希"], rows)
 
     ui.blank()
     ui.info("标记为「设置」的文件才参与比较；比较的是文件里的设置项，不是文件字节。")
+    ui.info("「标记」是本工具的标记 txt（放在 730 内），不参与指纹比较。")
     ui.detail("易变项", "  ".join(app.config.volatile_keys) or "（无）")
     ui.info("易变项（玩家名、上次阵营、配置版本号等）不参与比较；游戏更新新增的设置项也会被忽略。")
     ui.detail("包含规则", "  ".join(include) or "（未设置，使用全部文件）")
@@ -249,7 +261,8 @@ def print_help() -> int:
     ui.section("使用说明")
     lines = [
         "工作方式",
-        "  1. 把干净的 730 文件夹复制到「设置数据/最新设置」里（得到 最新设置/730），标记 txt 也放「最新设置」。",
+        "  1. 把干净的 730 文件夹复制到「设置数据/最新设置」里（得到 最新设置/730），",
+        "     标记 txt 会自动放在 730 内。",
         "  2. 运行本工具选「同步」：先按多数票归档各账号的旧设置，再覆盖所有账号。",
         "  3. 想回退时，在「归档」里挑一份生成「强制替换」，同步一次即可。",
         "",
@@ -261,8 +274,12 @@ def print_help() -> int:
         "  因此归档目录名里的日期取的是「旧设置自己的标记日期」，不是运行当天。",
         "",
         "标记文件",
-        "  形如 2026-10-07最后一次变更730(灵敏度应为1.52 0.62).txt，日期用于命名和展示。",
-        "  文件里的「说明」一行可以随手改，下次同步/维护会把它作为说明文字。",
+        "  形如 [2026-10-07]最后一次变更730(灵敏度应为1.52 0.62).txt：日期用 [] 显示，说明用 ()。",
+        "  标记放在各自的 730 文件夹里（账号的在 userdata/<账号ID>/730），跟着 730 一起复制，",
+        "  不会再散落在 userdata/<账号ID> 里。",
+        "  文件里的「日期」「说明」两行，以及文件名里的 [日期](说明)，都可以随手改；",
+        "  保存后下次同步/维护会自动读取并同步到所有账号，不需要专门用脚本改。",
+        "  脚本设置里的「默认说明」只在提取/维护时作为输入框的默认值。",
         "",
         "Steam 云同步提醒",
         "  云同步会在启动游戏时用云端设置覆盖本地设置，而且通常会自己重新开启。",

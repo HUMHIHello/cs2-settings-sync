@@ -110,12 +110,15 @@ def _print_banner(app) -> None:
 
     base_fp = app.base_fingerprint()
     manifest = app.load_manifest()
+    marker = app.base_marker()
     if base_fp.is_empty:
         base = f"还没有基准（把 730 文件夹复制到 {util.prettify_path(app.latest_dir)}，或用菜单 2 提取）"
     elif manifest:
-        base = f"{manifest.date or '无日期'} · 指纹 {manifest.short}"
-        if manifest.note:
-            base += f" · {manifest.note}"
+        date = (marker.date if marker else "") or manifest.date
+        note = (marker.note if marker else "") or manifest.note
+        base = f"{util.date_label(date, '无日期')} · 指纹 {manifest.short}"
+        if note:
+            base += f" · {util.note_label(note)}"
     else:
         base = f"{base_fp.short} · 还没有 manifest（下次同步会确认）"
     ui.detail("基准", base)
@@ -260,7 +263,7 @@ def settings_menu(app) -> None:
             f"强制替换目录：{app.config.force_dir}",
             f"覆盖前归档：{'开' if app.config.archive_before_overwrite else '关'}",
             f"总是强制覆盖：{'开' if app.config.always_overwrite else '关'}（关=内容一致就跳过）",
-            f"默认说明文字：{app.config.marker_note or '（空）'}",
+            f"默认说明（提取/维护时用）：{app.config.marker_note or '（空）'}",
             f"指纹规则：{len(app.config.include_patterns)} 条包含 / {len(app.config.exclude_patterns)} 条排除",
             "重新自动检测 Steam 路径",
             "查看 config.json",
@@ -283,7 +286,7 @@ def settings_menu(app) -> None:
             if not app.config.always_overwrite:
                 ui.info("关闭后：内容与基准完全一致的账号会被跳过（更快，也更少动文件）。")
         elif index == 6:
-            note = ui.ask("默认说明文字（括号里的内容）", app.config.marker_note)
+            note = ui.ask("默认说明（提取/维护时输入框的默认值，括号里的内容）", app.config.marker_note)
             app.config.marker_note = note
             app.save_config()
             ui.ok("已保存")

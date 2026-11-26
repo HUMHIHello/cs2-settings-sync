@@ -1,9 +1,9 @@
 """归档：把被覆盖前的旧设置存进 旧版设置/，并负责「强制替换」的准备与清空。
 
-归档目录的结构与旧脚本一致：
-    旧版设置/<日期>_<账号ID>/730/...
-    旧版设置/<日期>_<账号ID>/<日期>最后一次变更730(说明).txt
-外加一个隐藏的 .archive.json 记录指纹与来源，便于判断「同一份内容是否已经归档过」。
+归档目录的结构：
+    旧版设置/<日期>_<账号ID>/730/...        ← 730 里带着当时的标记 txt
+    旧版设置/<日期>_<账号ID>/.archive.json  ← 指纹、来源账号、归档时间
+另兼容旧版把标记 txt 放在归档目录根下的结构。
 """
 
 from __future__ import annotations
@@ -43,7 +43,10 @@ class ArchiveEntry:
 
     @property
     def label(self) -> str:
-        return f"{self.date or '无日期'}" + (f" · {self.source_account}" if self.source_account else "")
+        text = util.date_label(self.date, "无日期")
+        if self.source_account:
+            text += f" · {self.source_account}"
+        return text
 
 
 def _read_meta(path: Path) -> dict[str, object]:
@@ -83,12 +86,11 @@ def list_entries(
         if util.parse_date(date) is None:
             match = _LEADING_DATE_RE.match(child.name)
             date = match.group(1) if match else ""
+        marker = markers.best_with_legacy(folder730, child)
         if util.parse_date(date) is None:
-            marker = markers.best(child)
             date = (marker.date if marker else "") or ""
         note = str(meta.get("note") or "")
         if not note:
-            marker = markers.best(child)
             note = marker.note if marker else ""
         entries.append(
             ArchiveEntry(
@@ -174,7 +176,7 @@ def create(
             raise OSError("归档复制后指纹不一致（可能有文件被占用或复制不完整），已放弃本次归档")
         created_at = synced_at or util.now_str()
         markers.write(
-            temp,
+            temp / "730",
             date=date,
             note=note,
             fingerprint=digest,
@@ -222,11 +224,14 @@ def delete_entry(entry: ArchiveEntry) -> bool:
 
 
 def force_is_ready(force_dir: Path) -> bool:
-    """强制替换目录里是否有可用的 730。"""
+    """强制替换目录里是否有可用的 730（只有标记 txt 不算）。"""
     folder = force_dir / "730"
     if not folder.is_dir():
         return False
-    return any(child.is_file() for child in folder.rglob("*"))
+    for child in folder.rglob("*"):
+        if child.is_file() and not markers.is_marker_name(child.name):
+            return True
+    return False
 
 
 def clear_force(force_dir: Path) -> list[str]:
@@ -273,7 +278,7 @@ def prepare_force(
         volatile_keys=volatile_keys,
     )
     markers.write(
-        force_dir,
+        folder,
         date=entry.date or util.today_str(),
         note=entry.note,
         fingerprint=entry.fingerprint,
@@ -281,4 +286,6 @@ def prepare_force(
         source=entry.source_account,
         delete_stale=True,
     )
+    # 旧版把标记放在「强制替换」根目录下，这里顺手清掉
+    markers.purge(force_dir)
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from . import fingerprint, markers, paths
+from . import fingerprint, markers, paths, util
 from .fingerprint import Fingerprint
 from .markers import Marker
 
@@ -48,7 +48,10 @@ class Account:
 
     @property
     def label(self) -> str:
-        return f"{self.account_id}（{self.date or '无日期'}）"
+        text = f"{self.account_id} {util.date_label(self.date, '无日期')}"
+        if self.note:
+            text += f" {util.note_label(self.note)}"
+        return text
 
 
 def load_account(
@@ -65,7 +68,8 @@ def load_account(
     if not folder730.is_dir():
         account.error = "没有 730 文件夹"
         return account
-    account.marker = markers.best(root)
+    # 标记优先读 730 内的（新版），兼容旧版放在账号目录根下的 txt
+    account.marker = markers.best_with_legacy(folder730, root)
     account.fp = fingerprint.compute(
         folder730, include, exclude, schema=schema, volatile_keys=volatile_keys
     )

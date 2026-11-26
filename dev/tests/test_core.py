@@ -19,8 +19,8 @@ from cs2sync import archive, config, fingerprint, fsutil, markers, reset, util  
 from cs2sync.accounts import Account, VoteGroup, vote  # noqa: E402
 from cs2sync.fingerprint import Fingerprint  # noqa: E402
 
-# 临时目录放在仓库内（tests/.tmp），避免系统临时目录的权限问题
-_TMP_BASE = Path(__file__).resolve().parent / ".tmp"
+# 临时目录放在仓库根下（dev/tests/.tmp 在部分受限环境里可能不可写）
+_TMP_BASE = Path(__file__).resolve().parents[2] / ".tmp-tests"
 _counter = 0
 
 
@@ -92,6 +92,15 @@ class FingerprintTest(unittest.TestCase):
         with temp_dir() as root:
             result = fingerprint.compute(root, ["local/**"], [])
             self.assertTrue(result.is_empty)
+
+    def test_marker_txt_excluded_from_fingerprint(self) -> None:
+        with temp_dir() as root:
+            write(root / "local/cfg/cs2_video.txt", "video")
+            write(root / "[2026-10-07]最后一次变更730(说明).txt", "marker")
+            # 正常 include 不会匹配标记 txt
+            self.assertEqual(fingerprint.compute(root, ["local/cfg/*.txt"], []).file_count, 1)
+            # 即使规则一个都没匹配上、回退到全目录，标记 txt 也不参与
+            self.assertEqual(fingerprint.compute(root, ["nothing/**.cfg"], []).file_count, 1)
 
 
 class VoteTest(unittest.TestCase):
@@ -234,21 +243,50 @@ class BatLauncherTest(unittest.TestCase):
 
 
 class MarkerTest(unittest.TestCase):
+    TEMPLATE = "[{date}]最后一次变更730({note}).txt"
+
     def test_filename_with_note(self) -> None:
-        name = markers.build_filename("{date}最后一次变更730({note}).txt", "2026-10-07", "灵敏度应为1.52 0.62")
-        self.assertEqual(name, "2026-10-07最后一次变更730(灵敏度应为1.52 0.62).txt")
+        name = markers.build_filename(self.TEMPLATE, "2026-10-07", "灵敏度应为1.52 0.62")
+        self.assertEqual(name, "[2026-10-07]最后一次变更730(灵敏度应为1.52 0.62).txt")
 
     def test_filename_without_note(self) -> None:
-        name = markers.build_filename("{date}最后一次变更730({note}).txt", "2026-10-07", "")
-        self.assertEqual(name, "2026-10-07最后一次变更730.txt")
+        name = markers.build_filename(self.TEMPLATE, "2026-10-07", "")
+        self.assertEqual(name, "[2026-10-07]最后一次变更730.txt")
+
+    def test_bracket_names_are_markers(self) -> None:
+        self.assertTrue(markers.is_marker_name("[2026-10-07]最后一次变更730(说明).txt"))
+        # 旧格式仍然识别
+        self.assertTrue(markers.is_marker_name("2026-10-07最后一次变更730(说明).txt"))
+        self.assertFalse(markers.is_marker_name("我的笔记.txt"))
 
     def test_parse(self) -> None:
         with temp_dir() as root:
-            path = write(root / "2026-09-24最后一次变更730(旧说明).txt", "说明: 文件里的说明\n指纹: abc\n")
+            path = write(root / "[2026-09-24]最后一次变更730(旧说明).txt", "说明: 文件里的说明\n指纹: abc\n")
             marker = markers.parse_file(path)
             self.assertEqual(marker.date, "2026-09-24")
             self.assertEqual(marker.note, "文件里的说明")
             self.assertEqual(marker.fingerprint, "abc")
+
+    def test_edit_content_wins_over_filename(self) -> None:
+        """改了文件里的说明、但没改文件名：以内容为准。"""
+        with temp_dir() as root:
+            path = write(
+                root / "[2026-09-24]最后一次变更730(旧说明).txt",
+                "日期: 2026-09-24\n说明: 新说明\n最后同步: 2020-01-01 00:00:00\n",
+            )
+            marker = markers.parse_file(path)
+            self.assertEqual(marker.note, "新说明")
+
+    def test_rename_wins_over_content(self) -> None:
+        """只重命名了文件（内容没动）：以文件名里的日期/说明为准。"""
+        with temp_dir() as root:
+            path = write(
+                root / "[2026-09-25]最后一次变更730(改名后的说明).txt",
+                f"日期: 2026-09-24\n说明: 旧说明\n最后同步: {util.now_str()}\n",
+            )
+            marker = markers.parse_file(path)
+            self.assertEqual(marker.date, "2026-09-25")
+            self.assertEqual(marker.note, "改名后的说明")
 
     def test_write_and_stale_cleanup(self) -> None:
         with temp_dir() as root:
@@ -259,13 +297,36 @@ class MarkerTest(unittest.TestCase):
                 date="2026-10-07",
                 note="新",
                 fingerprint="f" * 64,
-                template="{date}最后一次变更730({note}).txt",
+                template=self.TEMPLATE,
                 synced_at="2026-10-07 12:00:00",
             )
             self.assertTrue(target.exists())
             self.assertFalse((root / "2026-09-01最后一次变更730(旧).txt").exists())
             self.assertTrue((root / "我的笔记.txt").exists())
             self.assertIn("说明: 新", target.read_text(encoding="utf-8"))
+
+
+class AccountMarkerTest(unittest.TestCase):
+    """账号的标记 txt 放在 730 内，旧位置仍然兼容读取。"""
+
+    def test_reads_marker_inside_730(self) -> None:
+        from cs2sync import accounts
+
+        with temp_dir() as root:
+            write(root / "111/730/local/cfg/cs2_video.txt", "video")
+            write(root / "111/730/[2026-09-24]最后一次变更730(730内).txt", "")
+            account = accounts.load_account(root / "111", ["local/cfg/*.txt"], [])
+            self.assertEqual(account.date, "2026-09-24")
+            self.assertEqual(account.note, "730内")
+
+    def test_reads_legacy_marker_in_account_root(self) -> None:
+        from cs2sync import accounts
+
+        with temp_dir() as root:
+            write(root / "222/730/local/cfg/cs2_video.txt", "video")
+            write(root / "222/2026-09-24最后一次变更730(旧位置).txt", "")
+            account = accounts.load_account(root / "222", ["local/cfg/*.txt"], [])
+            self.assertEqual(account.note, "旧位置")
 
 
 class ArchiveTest(unittest.TestCase):
@@ -348,6 +409,58 @@ class ArchiveTest(unittest.TestCase):
             self.assertIn("730", removed)
             self.assertFalse(archive.force_is_ready(force))
 
+    def test_force_with_only_marker_is_not_ready(self) -> None:
+        with temp_dir() as root:
+            force = root / "强制替换"
+            write(force / "730/[2026-09-24]最后一次变更730(说明).txt", "x")
+            self.assertFalse(archive.force_is_ready(force))
+
+    def test_archive_puts_marker_inside_730(self) -> None:
+        with temp_dir() as root:
+            source = root / "src/730"
+            self._make_settings(source, "a")
+            include = ["local/cfg/*"]
+            digest = fingerprint.compute(source, include, []).digest
+            entry, created = archive.create(
+                root / "旧版设置",
+                source,
+                date="2026-09-24",
+                note="测试",
+                digest=digest,
+                source_account="111",
+                marker_template=MarkerTest.TEMPLATE,
+                include=include,
+                exclude=[],
+            )
+            self.assertTrue(created)
+            self.assertTrue((entry.path / "730" / "[2026-09-24]最后一次变更730(测试).txt").exists())
+            self.assertFalse(list(entry.path.glob("*.txt")))
+
+    def test_prepare_force_puts_marker_inside_730(self) -> None:
+        with temp_dir() as root:
+            source = root / "src/730"
+            self._make_settings(source, "a")
+            include = ["local/cfg/*"]
+            digest = fingerprint.compute(source, include, []).digest
+            entry = archive.ArchiveEntry(
+                name="2026-09-24",
+                path=root / "src",
+                date="2026-09-24",
+                note="说明",
+                fingerprint=digest,
+                folder730=source,
+            )
+            force = root / "强制替换"
+            archive.prepare_force(
+                force,
+                entry,
+                include=include,
+                exclude=[],
+                marker_template=MarkerTest.TEMPLATE,
+            )
+            self.assertTrue((force / "730" / "[2026-09-24]最后一次变更730(说明).txt").exists())
+            self.assertFalse(list(force.glob("*.txt")))
+
 
 class ConfigTest(unittest.TestCase):
     def test_legacy_migration(self) -> None:
@@ -379,7 +492,7 @@ class ConfigTest(unittest.TestCase):
                 encoding="utf-8",
             )
             cfg = config.Config.load(root)
-            self.assertEqual(cfg.data["version"], 2)
+            self.assertEqual(cfg.data["version"], 3)
             self.assertIn("remote/cfg/cs2_loadout_favorites.txt", cfg.include_patterns)
             self.assertNotIn("remote/cfg/cs2_*.txt", cfg.include_patterns)
             self.assertIn("name", cfg.volatile_keys)
@@ -397,6 +510,34 @@ class ConfigTest(unittest.TestCase):
             )
             cfg = config.Config.load(root)
             self.assertEqual(cfg.include_patterns, ["local/cfg/my_*.txt"])
+
+    def test_v2_default_marker_template_migrates(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "marker": {"filename_template": "{date}最后一次变更730({note}).txt"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertEqual(cfg.marker_template, "[{date}]最后一次变更730({note}).txt")
+
+    def test_v2_custom_marker_template_kept(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "marker": {"filename_template": "我的{date}-{note}.txt"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertEqual(cfg.marker_template, "我的{date}-{note}.txt")
 
     def test_defaults_on_empty(self) -> None:
         with temp_dir() as root:
@@ -421,6 +562,12 @@ class UtilTest(unittest.TestCase):
     def test_sanitize_filename(self) -> None:
         self.assertEqual(util.sanitize_filename('a/b:c*?"<>|'), "a_b_c")
         self.assertEqual(util.sanitize_filename("   "), "未命名")
+
+    def test_date_note_labels(self) -> None:
+        self.assertEqual(util.date_label("2026-11-27"), "[2026-11-27]")
+        self.assertEqual(util.date_label(""), "（无）")
+        self.assertEqual(util.note_label("灵敏度为1.52 0.62"), "(灵敏度为1.52 0.62)")
+        self.assertEqual(util.note_label(""), "（无）")
 
 
 class ResetTest(unittest.TestCase):

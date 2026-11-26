@@ -76,7 +76,7 @@ def resolve_source(app, *, force: bool, auto: bool = False, dry_run: bool = Fals
                 f"请把 730 文件夹复制到「{util.prettify_path(app.force_dir)}」里，"
                 "或在「归档」菜单里选择一份归档生成强制替换。"
             )
-        marker = markers.best(app.force_dir)
+        marker = markers.best_with_legacy(app.force730, app.force_dir)
         fp = app.compute(app.force730, schema=app.base_schema())
         if fp.is_empty:
             raise OSError(f"「强制替换/730」里没有可识别的设置文件：{app.force730}")
@@ -145,7 +145,7 @@ def plan_archives(
             ui.warn("有账号的旧设置与多数派不同，疑似被云同步覆盖过：")
             for group in outliers:
                 ids = "、".join(a.account_id for a in group.accounts)
-                ui.detail(f"{group.date or '无日期'}", f"指纹 {group.short} · {group.count} 个账号（{ids}）")
+                ui.detail(f"{util.date_label(group.date, '无日期')}", f"指纹 {group.short} · {group.count} 个账号（{ids}）")
             if auto:
                 ui.info("演练/非交互模式：只归档多数派版本，少数派不归档（仍会被覆盖）")
             elif ui.confirm("是否把这些少数派版本也一并归档？（默认否，它们可能已被污染）", default=False):
@@ -157,7 +157,7 @@ def plan_archives(
     ui.warn("多个旧版本的账号数量相同，无法自动判断哪一份是“干净”的。")
     for index, group in enumerate(groups, start=1):
         ids = "、".join(a.account_id for a in group.accounts)
-        ui.detail(f"{index}. {group.date or '无日期'}", f"指纹 {group.short} · {group.count} 个账号（{ids}）")
+        ui.detail(f"{index}. {util.date_label(group.date, '无日期')}", f"指纹 {group.short} · {group.count} 个账号（{ids}）")
 
     if auto:
         if dry_run:
@@ -167,7 +167,7 @@ def plan_archives(
         return [ArchiveTask(group, "并列版本（全部归档）") for group in groups]
 
     options = ["全部归档（推荐，占用空间很小）"]
-    options += [f"只归档 {group.date or '无日期'} · 指纹 {group.short}" for group in groups]
+    options += [f"只归档 {util.date_label(group.date, '无日期')} · 指纹 {group.short}" for group in groups]
     options.append("都不归档，直接覆盖")
     choice = ui.choose("请选择归档方式", options, default=1)
     if choice == len(options) - 1:
@@ -188,8 +188,8 @@ def print_source(source: Source) -> None:
         "源指纹",
         f"{source.fp.short} · {source.fp.file_count} 个文件 / {source.fp.key_count} 个设置项 · {util.format_size(source.fp.total_bytes)}",
     )
-    ui.detail("源日期", source.date or "（无）")
-    ui.detail("源说明", source.note or "（无）")
+    ui.detail("源日期", util.date_label(source.date))
+    ui.detail("源说明", util.note_label(source.note))
 
 
 def print_plan(
@@ -215,7 +215,7 @@ def print_plan(
         for task in tasks:
             group = task.group
             ui.detail(
-                f"归档 {group.date or '无日期'}",
+                f"归档 {util.date_label(group.date, '无日期')}",
                 f"指纹 {group.short} · {group.count} 个账号 · 来源 {group.representative.account_id}（{task.reason}）",
             )
     elif not archive_enabled:
@@ -230,7 +230,7 @@ def print_plan(
         rows.append(
             [
                 account.account_id,
-                account.date or "-",
+                util.date_label(account.date, "-"),
                 account.short,
                 action.label,
                 action.reason,
@@ -334,7 +334,7 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
             return 1
         planned_archives.append((task, entry, created))
         if created:
-            ui.ok(f"已归档 {entry.date or group.date}（来源账号 {representative.account_id}）→ {entry.path}")
+            ui.ok(f"已归档 {util.date_label(entry.date or group.date, '无日期')}（来源账号 {representative.account_id}）→ {entry.path}")
             app.audit(f"archive {entry.name} digest={entry.fingerprint} source={representative.account_id}")
         else:
             ui.info(f"归档里已有相同内容，跳过：{entry.path}")
@@ -358,7 +358,7 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
                 volatile_keys=app.config.volatile_keys,
             )
             markers.write(
-                account.root,
+                account.folder730,
                 date=source.date,
                 note=source.note,
                 fingerprint=source.fp.digest,
@@ -367,6 +367,8 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
                 source=source.marker_source,
                 delete_stale=app.config.delete_stale_markers,
             )
+            # 旧版把标记放在账号目录根下，这里顺手搬走，避免 userdata/<ID> 里堆文件
+            markers.purge(account.root)
             written += 1
             ui.step(f"账号 {account.account_id}：已覆盖")
             app.audit(f"sync {account.account_id} digest={source.fp.digest}")
@@ -382,6 +384,18 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
     ui.detail("失败", f"{len(failures)} 个账号" if failures else "0 个账号")
     for account, reason in failures:
         ui.error(f"账号 {account.account_id}：{reason}")
+
+    if not force and not failures:
+        # 同步成功后刷新基准标记：文件名/内容与这次使用的日期、说明保持一致
+        try:
+            app.write_base_marker(
+                source.fp,
+                date=source.date,
+                note=source.note,
+                synced_at=util.now_str(),
+            )
+        except OSError as exc:
+            ui.warn(f"更新「最新设置」的标记文件失败：{exc}")
 
     exit_code = 0 if not failures else 1
 
@@ -466,14 +480,12 @@ def _finish_force(app, source: Source, *, auto: bool) -> int:
             )
             app.invalidate_base()
             new_base = app.base_fingerprint()
-            markers.write(
-                app.latest_dir,
+            app.write_base_marker(
+                new_base,
                 date=source.date,
                 note=source.note,
-                fingerprint=new_base.digest,
-                template=app.config.marker_template,
                 source="强制替换",
-                delete_stale=app.config.delete_stale_markers,
+                synced_at=util.now_str(),
             )
             app.save_manifest(new_base, date=source.date, note=source.note, source_type="force")
             ui.ok("已把这次回退的设置设为新的「最新设置」基准")
@@ -515,7 +527,7 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
     rows = []
     for index, account in enumerate(usable, start=1):
         same = "基准" if (account.fp and account.fp.digest == base_fp.digest) else "不同"
-        rows.append([str(index), account.account_id, account.date or "-", account.short, same])
+        rows.append([str(index), account.account_id, util.date_label(account.date, "-"), account.short, same])
     ui.table(["#", "账号", "标记日期", "指纹", "与当前基准"], rows)
 
     selected: Account | None = None
@@ -550,6 +562,7 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
 
     if selected.fp.digest == base_fp.digest:
         ui.info("该账号的内容已经和当前基准一致，不需要提取。")
+        ui.info("如果只是想改日期/说明：直接改「最新设置/730」里标记 txt 的对应两行即可，下次同步会自动生效。")
         if not auto and not ui.confirm("仍然刷新「最新设置」的日期/说明与指纹记录？", default=False):
             return 0
 
@@ -605,14 +618,12 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
 
     app.invalidate_base()
     new_base = app.base_fingerprint()
-    markers.write(
-        app.latest_dir,
+    app.write_base_marker(
+        new_base,
         date=date,
         note=note,
-        fingerprint=new_base.digest,
-        template=app.config.marker_template,
         source=selected.account_id,
-        delete_stale=app.config.delete_stale_markers,
+        synced_at=util.now_str(),
     )
     app.save_manifest(
         new_base,
@@ -676,23 +687,21 @@ def run_maintain(app, *, auto: bool = False) -> int:
             return 2
 
     try:
-        markers.write(
-            app.latest_dir,
+        app.write_base_marker(
+            fp,
             date=date,
             note=note,
-            fingerprint=fp.digest,
-            template=app.config.marker_template,
             source="最新设置",
-            delete_stale=app.config.delete_stale_markers,
+            synced_at=util.now_str(),
         )
     except OSError as exc:
         ui.error(f"写入标记文件失败：{exc}")
         return 1
     app.save_manifest(fp, date=date, note=note, source_type="manual")
     app.audit(f"maintain digest={fp.digest} date={date}")
-    ui.ok(f"基准已更新：{fp.short}（{date}）")
+    ui.ok(f"基准已更新：{fp.short}（{util.date_label(date)}）")
     if note:
-        ui.detail("说明", note)
+        ui.detail("说明", util.note_label(note))
     return 0
 
 
@@ -710,7 +719,14 @@ def run_rollback(app, entry: archive.ArchiveEntry | None = None, *, auto: bool =
     if entry is None:
         ui.blank()
         rows = [
-            [str(index), item.name, item.date or "-", item.short, item.source_account or "-", item.note]
+            [
+                str(index),
+                item.name,
+                util.date_label(item.date, "-"),
+                item.short,
+                item.source_account or "-",
+                util.note_label(item.note, "-"),
+            ]
             for index, item in enumerate(entries, start=1)
         ]
         ui.table(["#", "归档目录", "日期", "指纹", "来源账号", "说明"], rows)
@@ -727,7 +743,7 @@ def run_rollback(app, entry: archive.ArchiveEntry | None = None, *, auto: bool =
     assert entry is not None
     ui.blank()
     ui.detail("归档", f"{entry.path}")
-    ui.detail("日期", entry.date or "（无）")
+    ui.detail("日期", util.date_label(entry.date))
     ui.detail("指纹", f"{entry.short} · {entry.file_count} 个设置文件")
     if not auto and not ui.confirm("用它覆盖所有账号？（原「强制替换」内容会被替换）", default=True):
         ui.warn("已取消。")

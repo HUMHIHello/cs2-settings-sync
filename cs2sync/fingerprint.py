@@ -265,6 +265,15 @@ def select_key_files(folder: Path, include: list[str], exclude: list[str]) -> tu
     return all_files, bool(all_files)
 
 
+def _is_marker_file(path: Path, folder: Path) -> bool:
+    """730 顶层的标记 txt 不参与指纹（它只记录日期/说明，不是设置）。"""
+    if path.parent != folder:
+        return False
+    from . import markers  # 局部导入，避免模块循环
+
+    return markers.is_marker_name(path.name)
+
+
 def compute(
     folder: Path,
     include: list[str],
@@ -282,6 +291,7 @@ def compute(
         return empty_fingerprint()
     volatile = {key.strip().lower() for key in (volatile_keys or DEFAULT_VOLATILE_KEYS)}
     files, _ = select_key_files(folder, include, exclude)
+    files = [path for path in files if not _is_marker_file(path, folder)]
 
     pairs_by_file: dict[str, dict[str, str]] = {}
     total = 0

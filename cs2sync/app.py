@@ -200,7 +200,30 @@ class App:
         return fingerprint.schema_of(base)
 
     def base_marker(self) -> markers.Marker | None:
-        return markers.best(self.latest_dir)
+        """「最新设置」的标记：优先 730 内，兼容旧版放在最新设置根目录的 txt。"""
+        return markers.best_with_legacy(self.latest730, self.latest_dir)
+
+    def write_base_marker(
+        self,
+        fp: Fingerprint,
+        *,
+        date: str,
+        note: str,
+        source: str = "最新设置",
+        synced_at: str = "",
+    ) -> None:
+        """把「最新设置」的标记写进 730 内，并清掉旧位置的标记 txt。"""
+        markers.write(
+            self.latest730,
+            date=date,
+            note=note,
+            fingerprint=fp.digest,
+            template=self.config.marker_template,
+            synced_at=synced_at,
+            source=source,
+            delete_stale=self.config.delete_stale_markers,
+        )
+        markers.purge(self.latest_dir)
 
     def archives(self) -> list[archive.ArchiveEntry]:
         return archive.list_entries(
@@ -267,19 +290,25 @@ class App:
         manifest = self.load_manifest()
 
         if manifest is not None and manifest.fingerprint == base_fp.digest:
-            if marker is None:
-                try:
-                    markers.write(
-                        self.latest_dir,
-                        date=manifest.date or util.today_str(),
-                        note=manifest.note or self.config.marker_note,
-                        fingerprint=base_fp.digest,
-                        template=self.config.marker_template,
-                        source="最新设置",
-                        delete_stale=self.config.delete_stale_markers,
-                    )
-                except OSError:
-                    pass
+            date = (marker.date if marker else "") or manifest.date or util.today_str()
+            note = (marker.note if marker else "") or manifest.note or self.config.marker_note
+            if date != manifest.date or note != manifest.note:
+                # 用户直接改了标记 txt 里的日期/说明：以 txt 为准，并记进 manifest
+                manifest = self.save_manifest(
+                    base_fp,
+                    date=date,
+                    note=note,
+                    source_type=manifest.source_type or "manual",
+                    account_id=manifest.account_id,
+                )
+                ui.info(
+                    "已按标记文件更新基准："
+                    f"{util.date_label(date)} {util.note_label(note)}"
+                )
+            try:
+                self.write_base_marker(base_fp, date=date, note=note)
+            except OSError:
+                pass
             return manifest
 
         was_missing = manifest is None
@@ -298,7 +327,7 @@ class App:
             assert manifest is not None
             diff = fingerprint.diff(Fingerprint(manifest.fingerprint, dict(manifest.files), {}, 0), base_fp)
             ui.warn("「最新设置」的内容和上次记录的基准指纹不一致（可能刚换过 730）")
-            ui.detail("上次基准", f"{manifest.short}（{manifest.date or '无日期'}）")
+            ui.detail("上次基准", f"{manifest.short}（{util.date_label(manifest.date, '无日期')}）")
             ui.detail("当前内容", f"{base_fp.short}（{base_fp.file_count} 个文件 / {base_fp.key_count} 个设置项）")
             ui.detail("差异", diff.summary())
             if not auto:
@@ -313,17 +342,10 @@ class App:
             date, note = self._ask_date_note(default_date=date, default_note=note)
 
         new_manifest = self.save_manifest(base_fp, date=date, note=note, source_type="manual")
-        markers.write(
-            self.latest_dir,
-            date=date,
-            note=note,
-            fingerprint=base_fp.digest,
-            template=self.config.marker_template,
-            source="最新设置",
-            delete_stale=self.config.delete_stale_markers,
-        )
+        self.write_base_marker(base_fp, date=date, note=note)
         ui.ok(f"基准已{'建立' if was_missing else '更新'}：{new_manifest.short}")
         return new_manifest
+
     def _ask_date_note(self, *, default_date: str, default_note: str) -> tuple[str, str]:
         """询问日期与说明，直接回车沿用默认值。"""
         while True:
@@ -332,7 +354,7 @@ class App:
             if date:
                 break
             ui.warn("日期格式应为 YYYY-MM-DD，例如 2026-10-07")
-        note = ui.ask("说明文字（回车沿用）", default_note)
+        note = ui.ask("说明文字（括号里的内容，回车沿用上面的默认说明）", default_note)
         return date, note
 
     # ------------------------------------------------------------------
@@ -350,7 +372,7 @@ class App:
             if not verbose:
                 return
             if account.has_settings:
-                ui.detail(f"账号 {account.account_id}", f"指纹 {account.short} · 日期 {account.date or '无'}")
+                ui.detail(f"账号 {account.account_id}", f"指纹 {account.short} · 日期 {util.date_label(account.date, '无')}")
             else:
                 ui.detail(f"账号 {account.account_id}", account.error or "跳过")
 

@@ -48,6 +48,16 @@ def parse_date(text: str | None) -> str | None:
     return text
 
 
+def date_label(date: str | None, empty: str = "（无）") -> str:
+    """展示用的日期：加上方括号，例如 ``[2026-11-27]``。"""
+    return f"[{date}]" if date else empty
+
+
+def note_label(note: str | None, empty: str = "（无）") -> str:
+    """展示用的说明：加上括号，例如 ``(灵敏度为1.52 0.62)``。"""
+    return f"({note})" if note else empty
+
+
 def display_width(text: str) -> int:
     """终端显示宽度：中日韩全角字符记 2 列。"""
     width = 0

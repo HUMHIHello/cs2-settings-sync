@@ -1,8 +1,13 @@
 """标记文件（人类可读的旁注）。
 
-格式沿用旧脚本的习惯：``2026-10-07最后一次变更730(灵敏度应为1.52 0.62).txt``。
-文件名以日期开头，括号里是用户可自定义的说明文字。脚本会在文件里写清日期、
-说明、指纹和最后同步时间；日期只用于命名和展示，不参与任何“新旧”判断。
+格式：``[2026-10-07]最后一次变更730(灵敏度应为1.52 0.62).txt``。
+文件名里的 ``[日期]`` 与 ``(说明)`` 和文件内容里的「日期」「说明」两行，用户都可以
+随手改；同步/维护时会读取它们并同步到所有账号，不需要专门用脚本修改。
+脚本设置里的「默认说明」只是提取/维护时输入框的默认值。
+
+标记文件放在各自 730 文件夹的顶层：730 被复制到哪里，标记就跟到哪里。
+旧版放在账号目录（``userdata/<ID>/``）里的标记仍然会被读取，并在下次写入时搬到 730 内。
+日期只用于命名和展示，不参与任何“新旧”判断。
 """
 
 from __future__ import annotations
@@ -14,13 +19,24 @@ from pathlib import Path
 
 from . import util
 
-#: 以日期开头的 txt 才认作标记文件
-_MARKER_NAME_RE = re.compile(r"^(?P<date>\d{4}-\d{2}-\d{2})(?P<rest>.*)\.txt$", re.IGNORECASE)
+#: 以日期（可带方括号）开头的 txt 才认作标记文件
+_MARKER_NAME_RE = re.compile(
+    r"^\[?(?P<date>\d{4}-\d{2}-\d{2})\]?(?P<rest>.*)\.txt$", re.IGNORECASE
+)
 #: 括号（中英文）里的说明
 _NOTE_RE = re.compile(r"[（(]([^）)]*)[）)]")
-_DATE_IN_NAME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
+_DATE_IN_NAME_RE = re.compile(r"^\[?(\d{4}-\d{2}-\d{2})\]?")
 
-CONTENT_HEADER = "# CS2 730 设置标记（脚本自动维护；「说明」一行可以随手改，会作为下次同步的说明）"
+#: 判断「文件内容是否被改过」时允许的时间误差（写入时间与 mtime 的秒级差）
+_SYNC_TOLERANCE = 5.0
+
+CONTENT_HEADER = (
+    "# CS2 730 设置标记（文件名和下面的内容都由同步过程维护，一般不用手动改）\n"
+    "# 但下面的「日期」和「说明」可以随手改：保存后，下次同步/维护会照这里的值\n"
+    "# 同步到所有账号，不需要专门用脚本改；文件名里的 [日期](说明) 也会自动跟着更新。\n"
+    "# 脚本设置里的「默认说明」只在提取或维护时作为输入框的默认值（菜单 7 设置里修改）。\n"
+    "# 直接重命名文件、改文件名里的日期或括号说明，同样会生效。"
+)
 
 
 @dataclass
@@ -47,10 +63,49 @@ class Marker:
 
     @property
     def label(self) -> str:
-        pieces = [self.date or "未知日期"]
+        date = util.date_label(self.date, "未知日期")
         if self.note:
-            pieces.append(self.note)
-        return " · ".join(pieces)
+            return f"{date} {util.note_label(self.note)}"
+        return date
+
+
+def _name_parts(name: str) -> tuple[str, str | None]:
+    """从文件名取 (日期, 说明)；说明为 None 表示文件名里没有括号。"""
+    date_match = _DATE_IN_NAME_RE.match(name)
+    date = date_match.group(1) if date_match else ""
+    note_match = _NOTE_RE.search(name)
+    return date, (note_match.group(1).strip() if note_match else None)
+
+
+def _resolve_meta(fields: dict[str, str], name: str, mtime: float) -> tuple[str, str]:
+    """决定用文件名还是内容里的日期/说明。
+
+    改了内容（mtime 晚于「最后同步」）就以内容为准；只是重命名了文件
+    （mtime 没变）就以文件名为准。这样两种改法都会生效。
+    """
+    name_date, name_note = _name_parts(name)
+    content_date = util.parse_date(fields.get("日期")) or ""
+    has_note = "说明" in fields
+    content_note = fields.get("说明", "").strip() if has_note else ""
+    synced_at = fields.get("最后同步", "").strip()
+
+    written: float | None = None
+    if synced_at:
+        try:
+            written = datetime.strptime(synced_at, "%Y-%m-%d %H:%M:%S").timestamp()
+        except ValueError:
+            written = None
+
+    content_edited = written is not None and mtime > written + _SYNC_TOLERANCE
+    if written is None or content_edited:
+        # 内容被改过（或没有同步时间可参考）：内容行优先
+        date = content_date or name_date
+        note = content_note if has_note else (name_note or "")
+    else:
+        # 内容自上次写入后没动过，说明用户可能只是重命名了文件
+        date = name_date or content_date
+        note = name_note if name_note is not None else content_note
+    return date, note
 
 
 def _parse_content(text: str) -> dict[str, str]:
@@ -79,19 +134,11 @@ def parse_file(path: Path) -> Marker:
         raw = ""
     fields = _parse_content(raw)
     name = path.name
-    date = fields.get("日期") or ""
-    if util.parse_date(date) is None:
-        match = _DATE_IN_NAME_RE.match(name)
-        date = match.group(1) if match else ""
-    note = fields.get("说明", "")
-    if not note:
-        note_match = _NOTE_RE.search(name)
-        if note_match:
-            note = note_match.group(1).strip()
     try:
         mtime = path.stat().st_mtime
     except OSError:
         mtime = 0.0
+    date, note = _resolve_meta(fields, name, mtime)
     return Marker(
         path=path,
         date=util.parse_date(date) or None,
@@ -142,6 +189,40 @@ def best(folder: Path) -> Marker | None:
     return markers[0] if markers else None
 
 
+def best_with_legacy(folder: Path, legacy: Path | None = None) -> Marker | None:
+    """优先取 730 里的标记；没有时回退到旧位置（账号目录 / 归档目录根）。"""
+    marker = best(folder)
+    if marker is None and legacy is not None and legacy != folder:
+        marker = best(legacy)
+    return marker
+
+
+def purge(folder: Path, *, keep: Path | None = None) -> list[Path]:
+    """删除目录顶层的标记文件（只删符合标记命名的 txt），返回删除的路径。
+
+    用于把旧位置（账号目录、最新设置根目录）的标记搬到 730 内之后做清理；
+    用户自己的其它 txt 不会被碰。
+    """
+    removed: list[Path] = []
+    if not folder.is_dir():
+        return removed
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return removed
+    for entry in entries:
+        if entry == keep or not entry.is_file():
+            continue
+        if entry.suffix.lower() != ".txt" or not is_marker_name(entry.name):
+            continue
+        try:
+            entry.unlink()
+            removed.append(entry)
+        except OSError:
+            continue
+    return removed
+
+
 def derive_date(folder: Path, include: list[str], exclude: list[str]) -> str | None:
     """没有标记文件时，用关键文件的最新修改时间推断日期（仅用于命名）。"""
     from . import fingerprint  # 延迟导入，避免循环
@@ -169,7 +250,7 @@ def build_filename(template: str, date: str, note: str) -> str:
     name = name.strip()
     if not name.lower().endswith(".txt"):
         name += ".txt"
-    return util.sanitize_filename(name, fallback=f"{date}最后一次变更730.txt")
+    return util.sanitize_filename(name, fallback=f"[{date}]最后一次变更730.txt")
 
 
 def render(

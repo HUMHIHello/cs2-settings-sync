@@ -40,7 +40,10 @@ DEFAULT_EXCLUDE = [
     "**/cache/**",
 ]
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
+
+#: v2 及以前使用的标记文件名模板（日期没有方括号），升级时替换成新默认值
+LEGACY_MARKER_TEMPLATE = "{date}最后一次变更730({note}).txt"
 
 DEFAULTS: dict[str, Any] = {
     "version": CONFIG_VERSION,
@@ -62,7 +65,7 @@ DEFAULTS: dict[str, Any] = {
         "volatile_keys": list(DEFAULT_VOLATILE_KEYS),
     },
     "marker": {
-        "filename_template": "{date}最后一次变更730({note}).txt",
+        "filename_template": "[{date}]最后一次变更730({note}).txt",
         "note": "灵敏度应为1.52 0.62",
     },
     "manifest": MANIFEST_NAME,
@@ -74,14 +77,24 @@ DEFAULTS: dict[str, Any] = {
 
 
 def _migrate(data: dict[str, Any]) -> dict[str, Any]:
-    """升级旧配置：v1 的指纹规则会把易变文件也算进去，v2 改成只比设置项。"""
+    """升级旧配置。
+
+    - v1 → v2：指纹只比设置项（旧规则会把易变文件也算进去）；
+    - v2 → v3：标记文件名改用 ``[日期]`` 前缀。
+    """
     version = int(data.get("version") or 1)
     if version >= CONFIG_VERSION:
         return data
-    fingerprint_cfg = data.setdefault("fingerprint", {})
-    fingerprint_cfg["include"] = list(DEFAULT_INCLUDE)
-    fingerprint_cfg["exclude"] = list(DEFAULT_EXCLUDE)
-    fingerprint_cfg["volatile_keys"] = list(DEFAULT_VOLATILE_KEYS)
+    if version < 2:
+        fingerprint_cfg = data.setdefault("fingerprint", {})
+        fingerprint_cfg["include"] = list(DEFAULT_INCLUDE)
+        fingerprint_cfg["exclude"] = list(DEFAULT_EXCLUDE)
+        fingerprint_cfg["volatile_keys"] = list(DEFAULT_VOLATILE_KEYS)
+    if version < 3:
+        marker_cfg = data.setdefault("marker", {})
+        template = str(marker_cfg.get("filename_template") or "")
+        if not template or template == LEGACY_MARKER_TEMPLATE:
+            marker_cfg["filename_template"] = DEFAULTS["marker"]["filename_template"]
     data["version"] = CONFIG_VERSION
     return data
 

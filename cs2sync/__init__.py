@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 APP_NAME = "CS2 设置同步器"
 APP_NAME_EN = "CS2 Settings Sync"
 AI_AUTHOR = "DeepSeek-V4.1-Flash"
