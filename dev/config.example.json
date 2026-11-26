@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "steam_userdata": "",
+  "dirs": {
+    "latest": "设置数据/最新设置",
+    "archive": "设置数据/旧版设置",
+    "force": "设置数据/强制替换"
+  },
+  "sync": {
+    "always_overwrite": true,
+    "archive_before_overwrite": true,
+    "delete_stale_markers": true,
+    "check_cs2_running": true
+  },
+  "fingerprint": {
+    "include": [
+      "local/cfg/cs2_video.txt",
+      "local/cfg/cs2_user_convars_0_slot*.vcfg",
+      "local/cfg/cs2_user_keys_0_slot*.vcfg",
+      "local/cfg/gamestate_integration_*.cfg",
+      "remote/cs2_user_convars.vcfg",
+      "remote/cs2_user_keys.vcfg",
+      "remote/cfg/cs2_loadout_favorites.txt",
+      "remote/cfg/cs2_shuffle_slots.txt",
+      "remote/cfg/csgo_saved_item_shuffles.txt"
+    ],
+    "exclude": [
+      "**/*.log",
+      "**/*.tmp",
+      "**/*.dmp",
+      "**/*_lastclouded",
+      "**/cache/**"
+    ],
+    "volatile_keys": [
+      "name",
+      "player_teamplayedlast",
+      "version"
+    ]
+  },
+  "marker": {
+    "filename_template": "{date}最后一次变更730({note}).txt",
+    "note": "灵敏度应为1.52 0.62"
+  },
+  "manifest": "manifest.json",
+  "log": {
+    "enabled": true,
+    "file": "logs/run.log"
+  }
+}

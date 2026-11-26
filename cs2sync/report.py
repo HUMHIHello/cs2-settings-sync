@@ -1,0 +1,279 @@
+﻿"""状态总览、归档列表、体检报告。
+
+这些命令只读，不修改任何文件，适合在同步前后确认现状。
+"""
+
+from __future__ import annotations
+
+from . import fingerprint as fp_mod
+from . import paths, ui, util
+from .fingerprint import Fingerprint
+
+
+def _check_base(app) -> tuple[Fingerprint | None, object]:
+    """返回 (基准指纹, manifest)。"""
+    folder = app.latest730
+    if not folder.is_dir():
+        return None, app.load_manifest()
+    return app.compute(folder), app.load_manifest()
+
+
+def print_status(app) -> int:
+    """打印路径、基准、账号、强制替换、归档的概况。"""
+    ui.section("当前状态")
+
+    ui.detail("工具目录", str(app.root))
+    ui.detail("Steam userdata", str(app.config.userdata or "（未设置）"))
+    ui.detail("最新设置", str(app.latest_dir))
+    ui.detail("旧版设置", str(app.archive_dir))
+    ui.detail("强制替换", str(app.force_dir))
+    ui.detail("配置文件", str(app.config.path))
+    ui.detail("基准记录", str(app.manifest_path))
+    ui.detail("CS2 进程", "运行中（同步前请退出游戏）" if paths.is_cs2_running() else "未运行")
+
+    ui.blank()
+    ui.section("基准「最新设置」")
+    base_fp, manifest = _check_base(app)
+    marker = app.base_marker()
+    if base_fp is None or base_fp.is_empty:
+        ui.warn("「最新设置」里还没有 730 文件夹。")
+        ui.info(f"把 730 文件夹复制到：{util.prettify_path(app.latest_dir)}")
+        ui.info("或运行菜单 2「从账号提取」，把某个账号现在的设置变成基准。")
+        return 1
+    ui.detail(
+        "指纹",
+        f"{base_fp.short} · {base_fp.file_count} 个文件 / {base_fp.key_count} 个设置项 · {util.format_size(base_fp.total_bytes)}",
+    )
+    ui.detail("标记日期", (marker.date if marker else "") or (manifest.date if manifest else "") or "（无）")
+    ui.detail("说明", (marker.note if marker else "") or (manifest.note if manifest else "") or "（无）")
+    if manifest is None:
+        ui.warn("缺少 manifest.json：下次同步会要求确认基准")
+    elif manifest.fingerprint == base_fp.digest:
+        ui.ok(f"内容与基准记录一致（记录于 {manifest.extracted_at or '未知时间'}）")
+    else:
+        diff = fp_mod.diff(Fingerprint(manifest.fingerprint, dict(manifest.files), {}, 0), base_fp)
+        ui.warn(f"内容与基准记录不一致：{diff.summary()}")
+
+    ui.blank()
+    ui.section("账号")
+    accounts = app.scan(verbose=False)
+    if not accounts:
+        ui.warn("userdata 下没有任何账号目录")
+        return 1
+    from . import accounts as accounts_mod
+
+    vote_result = accounts_mod.vote(accounts)
+    rows = []
+    for account in accounts:
+        if not account.folder730.is_dir():
+            rows.append([account.account_id, "-", "-", "无 730", "-"])
+            continue
+        if not account.has_settings:
+            rows.append([account.account_id, "-", "-", "730 为空", "-"])
+            continue
+        assert account.fp is not None
+        same = account.fp.digest == base_fp.digest
+        relation = "一致" if same else "不同"
+        rows.append(
+            [
+                account.account_id,
+                (account.date or "-") + ("*" if account.date_from_mtime else ""),
+                account.fp.short,
+                relation,
+                str(account.fp.key_count),
+            ]
+        )
+    ui.table(["账号", "标记日期", "指纹", "与基准", "设置项"], rows)
+    usable = [a for a in accounts if a.has_settings]
+    same_count = sum(1 for a in usable if a.fp and a.fp.digest == base_fp.digest)
+    if usable:
+        ui.detail(
+            "汇总",
+            f"{len(usable)} 个含设置的账号，{same_count} 个与基准一致，{len(usable) - same_count} 个不同"
+            + ("（* 表示日期由文件修改时间推断）" if any(a.date_from_mtime for a in usable) else ""),
+        )
+    if vote_result.groups:
+        winner = vote_result.winner
+        assert winner is not None
+        if vote_result.tie:
+            counts = "、".join(f"{group.count} 份" for group in vote_result.groups)
+            ui.detail("旧设置多数派", f"没有多数派：{len(vote_result.groups)} 个版本并列（{counts}）")
+        else:
+            ui.detail(
+                "旧设置多数派",
+                f"{winner.date or '无日期'} · 指纹 {winner.short} · {winner.count} 个账号",
+            )
+
+    ui.blank()
+    ui.section("强制替换")
+    if app.force_dir.is_dir() and (app.force730.exists() or any(app.force_dir.glob("*.txt"))):
+        from . import archive, markers
+
+        if archive.force_is_ready(app.force_dir):
+            marker = markers.best(app.force_dir)
+            force_fp = app.compute(app.force730)
+            ui.warn("「强制替换」里有内容：下次同步会询问是否用它回退")
+            ui.detail("日期", (marker.date if marker else "") or "（无）")
+            ui.detail("指纹", f"{force_fp.short} · {force_fp.file_count} 个文件 / {force_fp.key_count} 个设置项")
+        else:
+            ui.warn("「强制替换」目录里有残留文件，但没有可用的 730")
+    else:
+        ui.info("空的（正常状态）")
+
+    ui.blank()
+    ui.section("归档")
+    entries = app.archives()
+    if not entries:
+        ui.info(f"还没有归档（{app.archive_dir}）")
+        return 0
+    ui.detail("数量", f"{len(entries)} 份")
+    rows = [
+        [entry.name, entry.date or "-", entry.short, entry.source_account or "-", entry.note]
+        for entry in entries[:8]
+    ]
+    ui.table(["归档目录", "日期", "指纹", "来源账号", "说明"], rows)
+    if len(entries) > 8:
+        ui.detail("", f"……还有 {len(entries) - 8} 份，可在「归档」菜单里查看全部")
+    return 0
+
+
+def print_archives(app) -> int:
+    """列出全部归档。"""
+    ui.section("归档列表")
+    entries = app.archives()
+    if not entries:
+        ui.info(f"还没有归档（{app.archive_dir}）")
+        return 0
+    rows = [
+        [
+            str(index),
+            entry.name,
+            entry.date or "-",
+            entry.short,
+            entry.source_account or "-",
+            str(entry.file_count),
+            entry.note,
+        ]
+        for index, entry in enumerate(entries, start=1)
+    ]
+    ui.table(["#", "归档目录", "日期", "指纹", "来源账号", "文件", "说明"], rows)
+    ui.detail("目录", str(app.archive_dir))
+    return 0
+
+
+def print_missing_base(app) -> int:
+    """没有任何基准设置时的引导：告诉用户放 730 或从账号提取。"""
+    ui.section("还没有基准设置")
+    ui.warn("「最新设置」里还没有 730 文件夹，同步需要先有一份基准。")
+    ui.blank()
+    ui.say("  任选一种方式：")
+    ui.say("")
+    ui.say("  1) 把一份干净的 730 文件夹复制到「最新设置」目录：")
+    ui.say(f"     {util.prettify_path(app.latest_dir)}")
+    ui.say("     也就是复制完得到 最新设置\\730\\local、最新设置\\730\\remote 这样的结构")
+    ui.say("     （文件夹名必须叫 730，不要多套一层）")
+    ui.say("")
+    ui.say("  2) 从某个已有账号提取（菜单 2）：")
+    ui.say("     python main.py extract")
+    ui.say("     会列出所有账号，选一个把它现在的设置变成基准")
+    ui.blank()
+    ui.info("如果所有账号都还没有 730，先启动一次 CS2 让它生成，再回来提取。")
+    return 1
+
+
+def print_doctor(app) -> int:
+    """列出 730 目录树，标出哪些文件参与指纹，方便确认规则。"""
+    folder = app.latest730
+    if not folder.is_dir():
+        ui.error(f"「最新设置」里还没有 730 文件夹：{util.prettify_path(app.latest_dir)}")
+        ui.info("把 730 文件夹复制到这个目录，或用菜单 2 从已有账号提取。")
+        return 1
+    ui.section("体检：「最新设置/730」文件清单")
+
+    include = app.config.include_patterns
+    exclude = app.config.exclude_patterns
+    all_files = fp_mod.iter_files(folder)
+    if not all_files:
+        ui.warn("目录里没有任何文件")
+        return 1
+
+    base_fp = app.compute(folder)
+    ui.detail("参与指纹的文件", f"{base_fp.file_count} 个，共 {base_fp.key_count} 个设置项")
+    ui.detail("指纹", base_fp.short)
+    ui.blank()
+
+    rows = []
+    for path in all_files:
+        relative = path.relative_to(folder).as_posix()
+        is_key = any(fp_mod.matches(relative, pattern) for pattern in include)
+        is_excluded = any(fp_mod.matches(relative, pattern) for pattern in exclude)
+        if is_key and not is_excluded:
+            mark = "设置"
+            digest = base_fp.files.get(relative, "-")[:8]
+            key_count = str(len(base_fp.pairs.get(relative, {})))
+        elif is_excluded:
+            mark = "排除"
+            digest = "-"
+            key_count = "-"
+        else:
+            mark = "忽略"
+            digest = "-"
+            key_count = "-"
+        try:
+            size = util.format_size(path.stat().st_size)
+        except OSError:
+            size = "-"
+        rows.append([mark, relative, size, key_count, digest])
+    ui.table(["用途", "相对路径", "大小", "设置项", "哈希"], rows)
+
+    ui.blank()
+    ui.info("标记为「设置」的文件才参与比较；比较的是文件里的设置项，不是文件字节。")
+    ui.detail("易变项", "  ".join(app.config.volatile_keys) or "（无）")
+    ui.info("易变项（玩家名、上次阵营、配置版本号等）不参与比较；游戏更新新增的设置项也会被忽略。")
+    ui.detail("包含规则", "  ".join(include) or "（未设置，使用全部文件）")
+    ui.detail("排除规则", "  ".join(exclude) or "（无）")
+    if not base_fp.files:
+        ui.warn("警告：没有任何文件匹配包含规则，指纹回退为整个目录，可能不稳定。")
+    return 0
+
+
+def print_help() -> int:
+    """使用说明（菜单里也能看到）。"""
+    ui.section("使用说明")
+    lines = [
+        "工作方式",
+        "  1. 把干净的 730 文件夹复制到「设置数据/最新设置」里（得到 最新设置/730），标记 txt 也放「最新设置」。",
+        "  2. 运行本工具选「同步」：先按多数票归档各账号的旧设置，再覆盖所有账号。",
+        "  3. 想回退时，在「归档」里挑一份生成「强制替换」，同步一次即可。",
+        "",
+        "为什么用指纹而不是文件名日期",
+        "  日期是手写的；而且游戏更新会往 730 里补新设置，直接比文件字节会永远“不一样”。",
+        "  本工具解析文件里的设置项，只比较设置项的值：玩家名、上次阵营、配置版本号等易变项，",
+        "  以及游戏更新新增的项都会忽略；只有真正的设置值不同才算不同。",
+        "  所有账号里出现次数最多的那份内容会被当作“干净旧设置”归档，被污染的账号自动成为少数派。",
+        "  因此归档目录名里的日期取的是「旧设置自己的标记日期」，不是运行当天。",
+        "",
+        "标记文件",
+        "  形如 2026-10-07最后一次变更730(灵敏度应为1.52 0.62).txt，日期用于命名和展示。",
+        "  文件里的「说明」一行可以随手改，下次同步/维护会把它作为说明文字。",
+        "",
+        "Steam 云同步提醒",
+        "  云同步会在启动游戏时用云端设置覆盖本地设置，而且通常会自己重新开启。",
+        "  工具不依赖关闭云同步：被覆盖的账号会成为少数派，下次同步会再以「最新设置」为准纠正。",
+        "",
+        "重置",
+        "  菜单 R：可以只清归档、只清配置与记录，或完全重置（连「最新设置」一起清空）。",
+        "  只删除工具目录内的数据，程序文件不会被碰。",
+        "",
+        "危险操作都有二次确认；同步前请退出 CS2。",
+    ]
+    for line in lines:
+        ui.say(line)
+    return 0
+
+
+
+
+
+
+

@@ -1,0 +1,512 @@
+﻿"""核心逻辑单元测试（标准库 unittest，无需第三方依赖）。
+
+运行：
+    python -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from cs2sync import archive, config, fingerprint, fsutil, markers, reset, util  # noqa: E402
+from cs2sync.accounts import Account, VoteGroup, vote  # noqa: E402
+from cs2sync.fingerprint import Fingerprint  # noqa: E402
+
+# 临时目录放在仓库内（tests/.tmp），避免系统临时目录的权限问题
+_TMP_BASE = Path(__file__).resolve().parent / ".tmp"
+_counter = 0
+
+
+@contextlib.contextmanager
+def temp_dir():
+    """在 tests/.tmp 下创建一个唯一目录，用完删除。"""
+    global _counter
+    _counter += 1
+    _TMP_BASE.mkdir(parents=True, exist_ok=True)
+    path = _TMP_BASE / f"t{os.getpid()}_{_counter}"
+    fsutil.safe_rmtree(path)
+    path.mkdir(parents=True)
+    try:
+        yield path
+    finally:
+        fsutil.safe_rmtree(path)
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def fake_account(base: Path, account_id: str, digest: str, date: str = "2026-09-20") -> Account:
+    root = base / account_id
+    (root / "730").mkdir(parents=True, exist_ok=True)
+    account = Account(account_id=account_id, root=root, folder730=root / "730")
+    account.fp = Fingerprint(digest, {"a": "b"}, {}, 1)
+    account.marker = markers.Marker(date=date, note="n")
+    return account
+
+
+class FingerprintTest(unittest.TestCase):
+    def test_glob_semantics(self) -> None:
+        self.assertTrue(fingerprint.matches("local/cfg/cs2_video.txt", "local/cfg/*.txt"))
+        self.assertFalse(fingerprint.matches("local/cfg/sub/a.txt", "local/cfg/*.txt"))
+        self.assertTrue(fingerprint.matches("local/cfg/sub/a.txt", "local/cfg/**"))
+        self.assertTrue(fingerprint.matches("a.log", "**/*.log"))
+        self.assertTrue(fingerprint.matches("x/y/a.log", "**/*.log"))
+        self.assertFalse(fingerprint.matches("x/y/a.txt", "**/*.log"))
+        self.assertTrue(fingerprint.matches("LOCAL/CFG/CS2_VIDEO.TXT", "local/cfg/*.txt"))
+
+    def test_only_key_files_count(self) -> None:
+        with temp_dir() as root:
+            write(root / "local/cfg/cs2_video.txt", "video")
+            write(root / "local/cfg/cs2_user_convars_0_slot0.vcfg", "convars")
+            write(root / "local/socache.dt", "noise-1")
+            include = ["local/cfg/*.txt", "local/cfg/*.vcfg"]
+            first = fingerprint.compute(root, include, [])
+            self.assertEqual(first.file_count, 2)
+            write(root / "local/socache.dt", "noise-2")
+            second = fingerprint.compute(root, include, [])
+            self.assertEqual(first.digest, second.digest)
+            write(root / "local/cfg/cs2_video.txt", "video-2")
+            third = fingerprint.compute(root, include, [])
+            self.assertNotEqual(first.digest, third.digest)
+            diff = fingerprint.diff(first, third)
+            self.assertIn("local/cfg/cs2_video.txt", diff.changed)
+
+    def test_exclude_wins(self) -> None:
+        with temp_dir() as root:
+            write(root / "local/cfg/cs2_video.txt", "video")
+            write(root / "local/cfg/cs2_video.txt_lastclouded", "cloud")
+            result = fingerprint.compute(root, ["local/cfg/**"], ["**/*_lastclouded"])
+            self.assertEqual(result.file_count, 1)
+
+    def test_empty_directory(self) -> None:
+        with temp_dir() as root:
+            result = fingerprint.compute(root, ["local/**"], [])
+            self.assertTrue(result.is_empty)
+
+
+class VoteTest(unittest.TestCase):
+    def setUp(self) -> None:
+        _TMP_BASE.mkdir(parents=True, exist_ok=True)
+        self.base = _TMP_BASE / f"vote-{self._testMethodName}"
+        fsutil.safe_rmtree(self.base)
+        self.base.mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        fsutil.safe_rmtree(self.base)
+
+    def test_majority(self) -> None:
+        accounts = [
+            fake_account(self.base, "111", "a" * 64),
+            fake_account(self.base, "222", "a" * 64),
+            fake_account(self.base, "333", "b" * 64, "2026-09-25"),
+        ]
+        result = vote(accounts)
+        self.assertFalse(result.tie)
+        self.assertIsNotNone(result.winner)
+        assert result.winner is not None
+        self.assertEqual(result.winner.count, 2)
+        self.assertEqual(result.winner.representative.account_id, "111")
+
+    def test_tie(self) -> None:
+        result = vote([fake_account(self.base, "111", "a" * 64), fake_account(self.base, "222", "b" * 64)])
+        self.assertTrue(result.tie)
+        self.assertEqual(result.total, 2)
+
+    def test_representative_prefers_newest_date(self) -> None:
+        group = VoteGroup(
+            "c" * 64,
+            [
+                fake_account(self.base, "222", "c" * 64, "2026-09-30"),
+                fake_account(self.base, "111", "c" * 64, "2026-09-20"),
+            ],
+        )
+        self.assertEqual(group.representative.account_id, "222")
+
+    def test_skips_empty(self) -> None:
+        empty = Account(account_id="444", root=self.base / "444", folder730=self.base / "444/730")
+        empty.fp = Fingerprint("e" * 64, {}, {}, 0)
+        result = vote([empty])
+        self.assertEqual(result.total, 0)
+        self.assertEqual(len(result.skipped), 1)
+
+
+class SemanticFingerprintTest(unittest.TestCase):
+    """语义指纹：忽略易变项与游戏新增项，只比较设置值。"""
+
+    CONVARS = """\
+"config"
+{
+\t"convars"
+\t{
+\t\t"sensitivity"\t\t"1.52"
+\t\t"zoom_sensitivity_ratio"\t\t"0.62"
+\t\t"name"\t\t"hub?"
+\t\t"player_teamplayedlast"\t\t"2"
+\t}
+}
+"""
+
+    def _write(self, root: Path, text: str) -> None:
+        write(root / "local/cfg/cs2_user_convars_0_slot0.vcfg", text)
+
+    def test_ignore_volatile_and_new_keys(self) -> None:
+        with temp_dir() as root:
+            base = root / "base"
+            account = root / "account"
+            self._write(base, self.CONVARS)
+            self._write(
+                account,
+                self.CONVARS.replace('"hub?"', '"hum?"')
+                .replace('"player_teamplayedlast"\t\t"2"', '"player_teamplayedlast"\t\t"3"')
+                .replace('\t\t"sensitivity"', '\t\t"cl_brand_new_setting"\t\t"false"\n\t\t"sensitivity"'),
+            )
+            include = ["local/cfg/*.vcfg"]
+            base_fp = fingerprint.compute(base, include, [])
+            schema = fingerprint.schema_of(base_fp)
+            account_fp = fingerprint.compute(account, include, [], schema=schema)
+            self.assertEqual(base_fp.digest, account_fp.digest)
+            # 不加 schema 时（全量比较）会因为 name/新增键而不同
+            self.assertNotEqual(base_fp.digest, fingerprint.compute(account, include, []).digest)
+
+    def test_real_value_change_detected(self) -> None:
+        with temp_dir() as root:
+            base = root / "base"
+            account = root / "account"
+            self._write(base, self.CONVARS)
+            self._write(account, self.CONVARS.replace('"1.52"', '"2.00"'))
+            include = ["local/cfg/*.vcfg"]
+            base_fp = fingerprint.compute(base, include, [])
+            schema = fingerprint.schema_of(base_fp)
+            account_fp = fingerprint.compute(account, include, [], schema=schema)
+            self.assertNotEqual(base_fp.digest, account_fp.digest)
+
+    def test_missing_setting_detected(self) -> None:
+        with temp_dir() as root:
+            base = root / "base"
+            account = root / "account"
+            self._write(base, self.CONVARS)
+            self._write(account, self.CONVARS.replace('\t\t"zoom_sensitivity_ratio"\t\t"0.62"\n', ""))
+            include = ["local/cfg/*.vcfg"]
+            base_fp = fingerprint.compute(base, include, [])
+            schema = fingerprint.schema_of(base_fp)
+            account_fp = fingerprint.compute(account, include, [], schema=schema)
+            self.assertNotEqual(base_fp.digest, account_fp.digest)
+
+    def test_same_key_in_different_sections(self) -> None:
+        text = '"Root"\n{\n\t"A"\n\t{\n\t\t"0"\t\t"x"\n\t}\n\t"B"\n\t{\n\t\t"0"\t\t"y"\n\t}\n}\n'
+        pairs = fingerprint.parse_pairs(text, set())
+        self.assertEqual(pairs["Root/A/0"], "x")
+        self.assertEqual(pairs["Root/B/0"], "y")
+
+    def test_bind_with_spaces_and_chinese(self) -> None:
+        text = '"config"\n{\n\t"bindings"\n\t{\n\t\t"-"\t\t"bot_kick;say 已踢出所有人机"\n\t}\n}\n'
+        pairs = fingerprint.parse_pairs(text, set())
+        self.assertEqual(pairs["config/bindings/-"], "bot_kick;say 已踢出所有人机")
+
+    def test_non_keyvalues_falls_back_to_raw_hash(self) -> None:
+        with temp_dir() as root:
+            write(root / "remote/cfg/save_1.txt", "not a keyvalues file at all")
+            fp = fingerprint.compute(root, ["remote/cfg/*.txt"], [])
+            self.assertEqual(fp.file_count, 1)
+            self.assertIn("<raw>", next(iter(fp.pairs.values())))
+
+
+class MarkerTest(unittest.TestCase):
+    def test_filename_with_note(self) -> None:
+        name = markers.build_filename("{date}最后一次变更730({note}).txt", "2026-10-07", "灵敏度应为1.52 0.62")
+        self.assertEqual(name, "2026-10-07最后一次变更730(灵敏度应为1.52 0.62).txt")
+
+    def test_filename_without_note(self) -> None:
+        name = markers.build_filename("{date}最后一次变更730({note}).txt", "2026-10-07", "")
+        self.assertEqual(name, "2026-10-07最后一次变更730.txt")
+
+    def test_parse(self) -> None:
+        with temp_dir() as root:
+            path = write(root / "2026-09-24最后一次变更730(旧说明).txt", "说明: 文件里的说明\n指纹: abc\n")
+            marker = markers.parse_file(path)
+            self.assertEqual(marker.date, "2026-09-24")
+            self.assertEqual(marker.note, "文件里的说明")
+            self.assertEqual(marker.fingerprint, "abc")
+
+    def test_write_and_stale_cleanup(self) -> None:
+        with temp_dir() as root:
+            write(root / "2026-09-01最后一次变更730(旧).txt", "old")
+            write(root / "我的笔记.txt", "keep me")
+            target = markers.write(
+                root,
+                date="2026-10-07",
+                note="新",
+                fingerprint="f" * 64,
+                template="{date}最后一次变更730({note}).txt",
+                synced_at="2026-10-07 12:00:00",
+            )
+            self.assertTrue(target.exists())
+            self.assertFalse((root / "2026-09-01最后一次变更730(旧).txt").exists())
+            self.assertTrue((root / "我的笔记.txt").exists())
+            self.assertIn("说明: 新", target.read_text(encoding="utf-8"))
+
+
+class ArchiveTest(unittest.TestCase):
+    @staticmethod
+    def _make_settings(folder: Path, tag: str) -> None:
+        write(folder / "local/cfg/cs2_video.txt", f"video-{tag}")
+        write(folder / "local/cfg/cs2_user_convars_0_slot0.vcfg", f"convars-{tag}")
+        write(folder / "local/socache.dt", f"noise-{tag}")
+
+    def test_create_then_reuse_same_content(self) -> None:
+        with temp_dir() as root:
+            source = root / "src/730"
+            self._make_settings(source, "a")
+            include = ["local/cfg/*"]
+            digest = fingerprint.compute(source, include, []).digest
+            archive_dir = root / "旧版设置"
+
+            entry, created = archive.create(
+                archive_dir,
+                source,
+                date="2026-09-24",
+                note="测试",
+                digest=digest,
+                source_account="111",
+                marker_template="{date}最后一次变更730({note}).txt",
+                include=include,
+                exclude=[],
+            )
+            self.assertTrue(created)
+            self.assertEqual(entry.name, "2026-09-24")
+            self.assertTrue((entry.path / "730" / "local/cfg/cs2_video.txt").exists())
+            self.assertTrue((entry.path / "730" / "local/socache.dt").exists())  # 归档保留完整 730
+            self.assertTrue((entry.path / ".archive.json").exists())
+
+            again, created_again = archive.create(
+                archive_dir,
+                source,
+                date="2026-09-24",
+                note="测试",
+                digest=digest,
+                source_account="222",
+                marker_template="{date}最后一次变更730({note}).txt",
+                include=include,
+                exclude=[],
+            )
+            self.assertFalse(created_again)
+            self.assertEqual(again.name, entry.name)
+
+    def test_collision_gets_account_suffix(self) -> None:
+        with temp_dir() as root:
+            archive_dir = root / "旧版设置"
+            include = ["local/cfg/*"]
+            names = []
+            for index, tag in enumerate(("a", "b")):
+                source = root / f"src{index}/730"
+                self._make_settings(source, tag)
+                digest = fingerprint.compute(source, include, []).digest
+                entry, _ = archive.create(
+                    archive_dir,
+                    source,
+                    date="2026-09-24",
+                    note="测试",
+                    digest=digest,
+                    source_account="111",
+                    marker_template="{date}最后一次变更730({note}).txt",
+                    include=include,
+                    exclude=[],
+                )
+                names.append(entry.name)
+            self.assertEqual(names[0], "2026-09-24")
+            self.assertEqual(names[1], "2026-09-24_111")
+
+    def test_force_ready_and_clear(self) -> None:
+        with temp_dir() as root:
+            force = root / "强制替换"
+            write(force / "730/local/cfg/cs2_video.txt", "video")
+            write(force / "2026-09-24最后一次变更730(说明).txt", "x")
+            self.assertTrue(archive.force_is_ready(force))
+            removed = archive.clear_force(force)
+            self.assertIn("730", removed)
+            self.assertFalse(archive.force_is_ready(force))
+
+
+class ConfigTest(unittest.TestCase):
+    def test_legacy_migration(self) -> None:
+        with temp_dir() as root:
+            userdata = root / "userdata"
+            (userdata / "111/730").mkdir(parents=True)
+            (root / "config.txt").write_text(
+                f"STEAM_USERDATA={userdata}\n"
+                f"LATEST_SETTINGS={root / '最新设置'}\n"
+                f"OLD_SETTINGS={root / '旧版设置'}\n"
+                f"FORCE_SETTINGS={root / '强制替换'}\n",
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertTrue(cfg.loaded_from_legacy)
+            self.assertEqual(cfg.userdata, userdata.resolve())
+            self.assertEqual(cfg.data["dirs"]["latest"], "最新设置")
+            self.assertEqual(cfg.marker_note, "灵敏度应为1.52 0.62")
+
+    def test_v1_config_migrates_fingerprint_rules(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "fingerprint": {"include": ["remote/cfg/cs2_*.txt"], "exclude": []},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertEqual(cfg.data["version"], 2)
+            self.assertIn("remote/cfg/cs2_loadout_favorites.txt", cfg.include_patterns)
+            self.assertNotIn("remote/cfg/cs2_*.txt", cfg.include_patterns)
+            self.assertIn("name", cfg.volatile_keys)
+
+    def test_v2_config_keeps_custom_rules(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "fingerprint": {"include": ["local/cfg/my_*.txt"], "exclude": []},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertEqual(cfg.include_patterns, ["local/cfg/my_*.txt"])
+
+    def test_defaults_on_empty(self) -> None:
+        with temp_dir() as root:
+            cfg = config.Config.load(root)
+            self.assertEqual(cfg.latest_dir, root.resolve() / "设置数据" / "最新设置")
+            self.assertTrue(cfg.always_overwrite)
+
+
+class UtilTest(unittest.TestCase):
+    def test_parse_date(self) -> None:
+        self.assertEqual(util.parse_date("2026-10-07"), "2026-10-07")
+        self.assertIsNone(util.parse_date("2026-13-07"))
+        self.assertIsNone(util.parse_date("2026-1-1"))
+        self.assertIsNone(util.parse_date(None))
+
+    def test_display_width_and_pad(self) -> None:
+        self.assertEqual(util.display_width("账号"), 4)
+        self.assertEqual(util.display_width("abc"), 3)
+        self.assertEqual(util.pad("账号", 10), "账号" + " " * 6)
+        self.assertEqual(util.pad("超宽文本", 2), "超宽文本")  # 不截断
+
+    def test_sanitize_filename(self) -> None:
+        self.assertEqual(util.sanitize_filename('a/b:c*?"<>|'), "a_b_c")
+        self.assertEqual(util.sanitize_filename("   "), "未命名")
+
+
+class ResetTest(unittest.TestCase):
+    """重置只删除工具目录内的数据，不碰程序文件。"""
+
+    @staticmethod
+    def make_app(root: Path):
+        from types import SimpleNamespace
+
+        settings = root / "设置数据"
+        return SimpleNamespace(
+            root=root,
+            latest_dir=settings / "最新设置",
+            archive_dir=settings / "旧版设置",
+            force_dir=settings / "强制替换",
+            config=SimpleNamespace(path=root / "config.json", log_path=root / "logs" / "run.log"),
+            manifest_path=root / "manifest.json",
+        )
+
+    @staticmethod
+    def populate(root: Path) -> None:
+        write(root / "main.py", "print('program')")
+        write(root / "config.json", "{}")
+        write(root / "manifest.json", "{}")
+        write(root / "logs" / "run.log", "log")
+        write(root / "设置数据" / "最新设置" / "730" / "local/cfg/cs2_video.txt", "video")
+        write(root / "设置数据" / "旧版设置" / "2026-09-24" / "730" / "local/cfg/cs2_video.txt", "old")
+        write(root / "设置数据" / "强制替换" / "730" / "local/cfg/cs2_video.txt", "force")
+
+    def test_full_collects_all_parts(self) -> None:
+        with temp_dir() as root:
+            self.populate(root)
+            app = self.make_app(root)
+            targets, skipped = reset.collect(app, "full")
+            labels = {target.label for target in targets}
+            self.assertEqual(labels, {"最新设置", "旧版设置", "强制替换", "配置文件", "基准记录", "日志"})
+            self.assertEqual(skipped, [])
+
+    def test_run_full_deletes_data_and_keeps_program(self) -> None:
+        with temp_dir() as root:
+            self.populate(root)
+            app = self.make_app(root)
+            self.assertTrue(reset.run(app, "full", auto=True))
+            self.assertTrue((root / "main.py").exists())
+            self.assertFalse((root / "config.json").exists())
+            self.assertFalse((root / "manifest.json").exists())
+            self.assertFalse((root / "logs").exists())
+            self.assertFalse((root / "设置数据" / "最新设置").exists())
+            self.assertFalse((root / "设置数据").exists())
+
+    def test_archives_scope_keeps_base(self) -> None:
+        with temp_dir() as root:
+            self.populate(root)
+            app = self.make_app(root)
+            self.assertTrue(reset.run(app, "archives", auto=True))
+            self.assertTrue((root / "设置数据" / "最新设置" / "730").exists())
+            self.assertFalse((root / "设置数据" / "旧版设置" / "2026-09-24").exists())
+            self.assertTrue((root / "config.json").exists())
+
+    def test_outside_root_is_skipped(self) -> None:
+        with temp_dir() as root, temp_dir() as outside:
+            app = self.make_app(root)
+            app.archive_dir = outside / "旧版设置"
+            write(app.archive_dir / "keep.txt", "outside")
+            targets, skipped = reset.collect(app, "archives")
+            self.assertEqual(targets, [])
+            self.assertTrue(skipped)
+            self.assertFalse(reset.run(app, "archives", auto=True))
+            self.assertTrue((app.archive_dir / "keep.txt").exists())
+
+
+class ManifestTest(unittest.TestCase):
+    def test_roundtrip(self) -> None:
+        from cs2sync import manifest as manifest_mod
+
+        with temp_dir() as root:
+            path = root / "manifest.json"
+            fp = Fingerprint("a" * 64, {"x": "y"}, {}, 3)
+            item = manifest_mod.Manifest.from_fingerprint(fp, date="2026-10-07", note="n")
+            manifest_mod.save(path, item)
+            loaded = manifest_mod.load(path)
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded.fingerprint, "a" * 64)
+            self.assertEqual(loaded.note, "n")
+            self.assertEqual(loaded.files, {"x": "y"})
+
+    def test_reject_invalid(self) -> None:
+        from cs2sync import manifest as manifest_mod
+
+        with temp_dir() as root:
+            path = root / "manifest.json"
+            path.write_text(json.dumps({"fingerprint": "not-a-hash"}), encoding="utf-8")
+            self.assertIsNone(manifest_mod.load(path))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+

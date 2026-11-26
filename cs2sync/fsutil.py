@@ -1,0 +1,160 @@
+"""文件操作：整目录复制/替换、安全删除、原子写入。
+
+覆盖账号 730 采用「先复制到临时目录 → 校验 → 换名」的方式，
+中途失败时账号原目录仍然完好，不会出现删到一半没内容的尴尬。
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import shutil
+import stat
+from pathlib import Path
+
+from . import fingerprint
+
+
+def ensure_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _remove_file(path: Path) -> None:
+    """删除文件；遇到只读属性时先去掉只读再试。"""
+    try:
+        path.unlink()
+    except PermissionError:
+        os.chmod(path, stat.S_IWRITE)
+        path.unlink()
+
+
+def safe_rmtree(path: Path) -> bool:
+    """删除目录树，失败返回 False 而不抛异常（兼容只读文件与符号链接）。"""
+    if not path.exists():
+        return True
+    if path.is_symlink() or path.is_file():
+        try:
+            _remove_file(path)
+            return True
+        except OSError:
+            return False
+    try:
+        for current, dirnames, filenames in os.walk(path, topdown=False):
+            current_path = Path(current)
+            for name in filenames:
+                _remove_file(current_path / name)
+            for name in dirnames:
+                child = current_path / name
+                if child.is_symlink():
+                    _remove_file(child)
+                else:
+                    os.rmdir(child)
+    except OSError:
+        pass
+    try:
+        os.rmdir(path)
+        return True
+    except OSError:
+        return False
+
+
+def copy_tree(src: Path, dst: Path) -> None:
+    """复制整个目录到 dst（dst 可以已存在）。"""
+    shutil.copytree(src, dst, dirs_exist_ok=True)
+
+
+def dir_stats(path: Path) -> tuple[int, int]:
+    """返回 (文件数, 总字节数)。"""
+    count = 0
+    total = 0
+    if not path.is_dir():
+        return 0, 0
+    for current, dirnames, filenames in os.walk(path):
+        dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+        for name in filenames:
+            file_path = Path(current) / name
+            count += 1
+            try:
+                total += file_path.stat().st_size
+            except OSError:
+                continue
+    return count, total
+
+
+def _cleanup_stale(parent: Path, name: str) -> None:
+    """清理上次中断留下的 .730.new-xxx / .730.old-xxx 临时目录。"""
+    for pattern in (f".{name}.new-*", f".{name}.old-*"):
+        try:
+            for path in parent.glob(pattern):
+                safe_rmtree(path)
+        except OSError:
+            continue
+
+
+def replace_tree(
+    src: Path,
+    dst: Path,
+    *,
+    verify: bool = True,
+    include: list[str] | None = None,
+    exclude: list[str] | None = None,
+    expected_digest: str | None = None,
+    schema: dict[str, set[str]] | None = None,
+    volatile_keys: list[str] | None = None,
+) -> None:
+    """用 src 的内容整体替换 dst。
+
+    步骤：复制到同卷临时目录 → 校验指纹 → 旧目录改名备份 → 临时目录改名 → 删备份。
+    任一步失败都会尽量把 dst 恢复原状。
+    """
+    if not src.is_dir():
+        raise FileNotFoundError(f"源目录不存在：{src}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    _cleanup_stale(dst.parent, dst.name)
+    token = f"{os.getpid()}-{secrets.token_hex(3)}"
+    temp = dst.parent / f".{dst.name}.new-{token}"
+    backup = dst.parent / f".{dst.name}.old-{token}"
+
+    safe_rmtree(temp)
+    try:
+        shutil.copytree(src, temp)
+        if verify:
+            only = include if include is not None else []
+            skip = exclude if exclude is not None else []
+            copied = fingerprint.compute(
+                temp, only, skip, schema=schema, volatile_keys=volatile_keys
+            )
+            if expected_digest and copied.digest != expected_digest:
+                raise OSError(
+                    "复制后指纹校验失败（可能有文件被占用或复制不完整），已保留账号原设置"
+                )
+        moved_old = False
+        if dst.exists():
+            if backup.exists():
+                safe_rmtree(backup)
+            dst.rename(backup)
+            moved_old = True
+        try:
+            temp.rename(dst)
+        except OSError:
+            if moved_old and not dst.exists() and backup.exists():
+                backup.rename(dst)
+            raise
+        if moved_old:
+            safe_rmtree(backup)
+    finally:
+        if temp.exists():
+            safe_rmtree(temp)
+
+
+def unique_path(parent: Path, base_name: str) -> Path:
+    """避免重名：name 已存在就依次试 name_2、name_3……"""
+    candidate = parent / base_name
+    if not candidate.exists():
+        return candidate
+    for index in range(2, 1000):
+        candidate = parent / f"{base_name}_{index}"
+        if not candidate.exists():
+            return candidate
+    raise OSError(f"无法为 {base_name} 找到可用的目录名")

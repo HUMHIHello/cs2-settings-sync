@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "algorithm": "sha256",
+  "fingerprint": "8a4478e1875531c9a2e8f0d1b6c4a7e93f2d5c8b1a6e4f7092d3c5b7a9e1f3d5",
+  "file_count": 14,
+  "source": {
+    "type": "manual",
+    "account_id": ""
+  },
+  "date": "2026-10-07",
+  "note": "灵敏度应为1.52 0.62",
+  "extracted_at": "2026-11-26T21:40:00+08:00",
+  "files": {
+    "local/cfg/cs2_user_convars_0_slot0.vcfg": "d48589f1e2b3c4a5d6e7f8091a2b3c4d5e6f70819a2b3c4d5e6f70819a2b3c4d",
+    "local/cfg/cs2_video.txt": "c361972a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6"
+  }
+}
