@@ -118,4 +118,6 @@ def save(path: Path, manifest: Manifest) -> None:
         json.dumps(manifest.to_dict(), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    util.make_writable(path)
     os.replace(temp, path)
+

@@ -1,4 +1,4 @@
-﻿"""配置读写。
+"""配置读写。
 
 配置保存在工具目录下的 config.json，全部使用相对路径（也允许写绝对路径）。
 第一次运行时会尝试从旧版 bat 的 config.txt 迁移，减少升级成本。
@@ -132,6 +132,7 @@ class Config:
         return config
 
     def save(self) -> None:
+        util.make_writable(self.path)
         self.path.write_text(
             json.dumps(self.data, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
@@ -296,6 +297,7 @@ def write_example_files(root: Path) -> None:
         if target.exists():
             continue
         target.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
 
 
 

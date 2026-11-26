@@ -1,4 +1,4 @@
-﻿"""核心逻辑单元测试（标准库 unittest，无需第三方依赖）。
+"""核心逻辑单元测试（标准库 unittest，无需第三方依赖）。
 
 运行：
     python -m unittest discover -s tests -v
@@ -219,6 +219,17 @@ class SemanticFingerprintTest(unittest.TestCase):
             fp = fingerprint.compute(root, ["remote/cfg/*.txt"], [])
             self.assertEqual(fp.file_count, 1)
             self.assertIn("<raw>", next(iter(fp.pairs.values())))
+
+
+class BatLauncherTest(unittest.TestCase):
+    """启动脚本必须是无 BOM 的 CRLF，否则 cmd 会把命令回显出来。"""
+
+    def test_bat_is_plain_crlf_without_bom(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        data = (root / "一键替换.bat").read_bytes()
+        self.assertFalse(data.startswith(b"\xef\xbb\xbf"), "bat 不能带 UTF-8 BOM")
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""), "bat 必须全部是 CRLF 换行")
+        self.assertIn(b"@echo off", data.split(b"\r\n")[0], "第一行必须是 @echo off")
 
 
 class MarkerTest(unittest.TestCase):
@@ -478,6 +489,34 @@ class ResetTest(unittest.TestCase):
             self.assertTrue(skipped)
             self.assertFalse(reset.run(app, "archives", auto=True))
             self.assertTrue((app.archive_dir / "keep.txt").exists())
+
+
+class ReadOnlyTest(unittest.TestCase):
+    """730 文件不能留只读属性，否则游戏无法保存设置。"""
+
+    def test_replace_tree_clears_readonly(self) -> None:
+        import os
+        import stat
+
+        with temp_dir() as root:
+            src = root / "src"
+            dst = root / "dst"
+            write(src / "local/cfg/cs2_video.txt", "new")
+            write(dst / "old.txt", "old")
+            os.chmod(src / "local/cfg/cs2_video.txt", stat.S_IREAD)
+            cleared = fsutil.replace_tree(src, dst)
+            self.assertGreaterEqual(cleared, 1)
+            self.assertTrue(os.access(dst / "local/cfg/cs2_video.txt", os.W_OK))
+
+    def test_clear_readonly(self) -> None:
+        import os
+        import stat
+
+        with temp_dir() as root:
+            path = write(root / "a.txt", "x")
+            os.chmod(path, stat.S_IREAD)
+            self.assertGreaterEqual(fsutil.clear_readonly(root), 1)
+            self.assertTrue(os.access(path, os.W_OK))
 
 
 class ManifestTest(unittest.TestCase):

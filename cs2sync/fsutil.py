@@ -82,6 +82,29 @@ def dir_stats(path: Path) -> tuple[int, int]:
     return count, total
 
 
+def clear_readonly(root: Path) -> int:
+    """把目录树里只读的文件/目录恢复为可写，返回处理数量。"""
+    if not root.exists():
+        return 0
+    count = 0
+    paths = [root]
+    if root.is_dir():
+        paths.extend(root.rglob("*"))
+    for path in paths:
+        try:
+            mode = path.stat().st_mode
+        except OSError:
+            continue
+        if mode & stat.S_IWRITE:
+            continue
+        try:
+            os.chmod(path, mode | stat.S_IWRITE)
+            count += 1
+        except OSError:
+            continue
+    return count
+
+
 def _cleanup_stale(parent: Path, name: str) -> None:
     """清理上次中断留下的 .730.new-xxx / .730.old-xxx 临时目录。"""
     for pattern in (f".{name}.new-*", f".{name}.old-*"):
@@ -102,11 +125,12 @@ def replace_tree(
     expected_digest: str | None = None,
     schema: dict[str, set[str]] | None = None,
     volatile_keys: list[str] | None = None,
-) -> None:
-    """用 src 的内容整体替换 dst。
+) -> int:
+    """用 src 的内容整体替换 dst，返回被清掉只读属性的文件数。
 
     步骤：复制到同卷临时目录 → 校验指纹 → 旧目录改名备份 → 临时目录改名 → 删备份。
-    任一步失败都会尽量把 dst 恢复原状。
+    任一步失败都会尽量把 dst 恢复原状。复制会保留源文件的只读属性，
+    但游戏要能继续写 730，所以最后统一清掉只读。
     """
     if not src.is_dir():
         raise FileNotFoundError(f"源目录不存在：{src}")
@@ -143,6 +167,7 @@ def replace_tree(
             raise
         if moved_old:
             safe_rmtree(backup)
+        return clear_readonly(dst)
     finally:
         if temp.exists():
             safe_rmtree(temp)
@@ -158,3 +183,4 @@ def unique_path(parent: Path, base_name: str) -> Path:
         if not candidate.exists():
             return candidate
     raise OSError(f"无法为 {base_name} 找到可用的目录名")
+

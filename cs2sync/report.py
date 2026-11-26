@@ -1,9 +1,11 @@
-﻿"""状态总览、归档列表、体检报告。
+"""状态总览、归档列表、体检报告。
 
 这些命令只读，不修改任何文件，适合在同步前后确认现状。
 """
 
 from __future__ import annotations
+
+import os
 
 from . import fingerprint as fp_mod
 from . import paths, ui, util
@@ -200,6 +202,11 @@ def print_doctor(app) -> int:
     base_fp = app.compute(folder)
     ui.detail("参与指纹的文件", f"{base_fp.file_count} 个，共 {base_fp.key_count} 个设置项")
     ui.detail("指纹", base_fp.short)
+    readonly = [path for path in all_files if not os.access(path, os.W_OK)]
+    if readonly:
+        ui.warn(f"有 {len(readonly)} 个只读文件，CS2 可能无法保存设置，建议右键去掉「只读」。")
+        for path in readonly[:5]:
+            ui.detail("只读", path.relative_to(folder).as_posix())
     ui.blank()
 
     rows = []
@@ -261,6 +268,10 @@ def print_help() -> int:
         "  云同步会在启动游戏时用云端设置覆盖本地设置，而且通常会自己重新开启。",
         "  工具不依赖关闭云同步：被覆盖的账号会成为少数派，下次同步会再以「最新设置」为准纠正。",
         "",
+        "注意事项",
+        "  · 730 里的文件不能是只读，否则游戏无法保存设置（本工具覆盖账号 730 后会自动去掉只读）。",
+        "  · 改 730 时尽量在国服进行，不要在国际服的创意工坊里改，否则设置可能乱套或不生效。",
+        "",
         "重置",
         "  菜单 R：可以只清归档、只清配置与记录，或完全重置（连「最新设置」一起清空）。",
         "  只删除工具目录内的数据，程序文件不会被碰。",
@@ -270,6 +281,7 @@ def print_help() -> int:
     for line in lines:
         ui.say(line)
     return 0
+
 
 
 

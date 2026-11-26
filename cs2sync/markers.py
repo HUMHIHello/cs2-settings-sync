@@ -208,6 +208,7 @@ def write(
     folder.mkdir(parents=True, exist_ok=True)
     filename = build_filename(template, date, note)
     target = folder / filename
+    util.make_writable(target)
     content = render(
         date=date,
         note=note,
@@ -227,3 +228,4 @@ def write(
             except OSError:
                 pass
     return target
+

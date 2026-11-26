@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """把程序打包成单文件 .pyz（只用标准库，无需第三方工具）。
 
 用法：

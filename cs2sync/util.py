@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -96,7 +98,19 @@ def resolve_relative(base: Path, value: str | Path) -> Path:
     return (base / path).resolve()
 
 
+def make_writable(path: Path) -> None:
+    """去掉只读属性；文件不存在或没有权限时安静跳过。"""
+    try:
+        if path.exists():
+            mode = path.stat().st_mode
+            if not mode & stat.S_IWRITE:
+                os.chmod(path, mode | stat.S_IWRITE)
+    except OSError:
+        pass
+
+
 def prettify_path(path: Path) -> str:
     """显示用路径（尽量用反斜杠，保持 Windows 习惯）。"""
     return str(path).replace("/", "\\")
+
 
