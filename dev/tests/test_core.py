@@ -222,14 +222,15 @@ class SemanticFingerprintTest(unittest.TestCase):
 
 
 class BatLauncherTest(unittest.TestCase):
-    """启动脚本必须是无 BOM 的 CRLF，否则 cmd 会把命令回显出来。"""
+    """启动/打包脚本必须是无 BOM 的 CRLF，否则 cmd 会把命令回显出来。"""
 
-    def test_bat_is_plain_crlf_without_bom(self) -> None:
+    def test_bats_are_plain_crlf_without_bom(self) -> None:
         root = Path(__file__).resolve().parents[2]
-        data = (root / "一键替换.bat").read_bytes()
-        self.assertFalse(data.startswith(b"\xef\xbb\xbf"), "bat 不能带 UTF-8 BOM")
-        self.assertNotIn(b"\n", data.replace(b"\r\n", b""), "bat 必须全部是 CRLF 换行")
-        self.assertIn(b"@echo off", data.split(b"\r\n")[0], "第一行必须是 @echo off")
+        for name in ("一键替换.bat", "build_exe.bat"):
+            data = (root / name).read_bytes()
+            self.assertFalse(data.startswith(b"\xef\xbb\xbf"), f"{name} 不能带 UTF-8 BOM")
+            self.assertNotIn(b"\n", data.replace(b"\r\n", b""), f"{name} 必须全部是 CRLF 换行")
+            self.assertIn(b"@echo off", data.split(b"\r\n")[0], f"{name} 第一行必须是 @echo off")
 
 
 class MarkerTest(unittest.TestCase):

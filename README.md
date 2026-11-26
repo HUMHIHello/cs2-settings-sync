@@ -67,6 +67,7 @@
 ```
 CS2 设置同步器（cs2-settings-sync）/
 ├─ 一键替换.bat             双击启动
+├─ build_exe.bat           制作免安装的单文件 exe（可选）
 ├─ main.py                 入口
 ├─ cs2sync/                程序包
 ├─ 设置数据/                ← 只有这个文件夹里的东西和设置有关
@@ -366,9 +367,38 @@ Steam 客户端本身一般不影响。
 
 ---
 
-## 便携打包
+## 制作独立 exe（用户不用装 Python）
 
-**单文件 .pyz（推荐，需要一个 Python 环境）：**
+双击根目录的 `build_exe.bat`，或在命令行运行：
+
+```bat
+build_exe.bat
+```
+
+它会自动：
+
+1. 检查 Python 3.10+；
+2. 没装 PyInstaller 就先 `pip install pyinstaller`（首次需要联网）；
+3. 打包成单文件 `dist\CS2SettingsSync.exe`。
+
+把 exe 放到任意目录运行即可，第一次会在 exe 旁边生成 `config.json` 和 `设置数据\`，
+之后的同步、归档、回退都在这台机器上独立完成，不需要 Python。
+
+> Windows 可能提示“未知发布者”，那是本地打包的正常现象，选“仍要运行”即可。
+> 打包体积大约十几 MB，首次启动会稍慢（onefile 解压）。
+
+手动打包等价命令：
+
+```bash
+pip install pyinstaller
+pyinstaller -F -n CS2SettingsSync main.py
+```
+
+> 极少数受限环境里 onefile 可能因为临时目录权限启动失败（`Failed to extract ... Permission denied`）。
+> 这时可以改用文件夹模式：`pyinstaller --onedir -n CS2SettingsSync main.py`，
+> 生成的 `dist\CS2SettingsSync\` 整个文件夹一起拷走也能免 Python 运行。
+
+### 单文件 .pyz（仍需要 Python）
 
 ```bash
 python dev/tools/build_pyz.py
@@ -376,15 +406,6 @@ python dist/一键替换.pyz
 ```
 
 把 `dist/一键替换.pyz` 放到任意目录即可，第一次运行会在旁边生成 `设置数据/`、`config.json`。
-
-**独立 exe（不需要装 Python）：**
-
-```bash
-pip install pyinstaller
-pyinstaller -F -n 一键替换 main.py
-```
-
-生成的 `dist/一键替换.exe` 仍然从自身所在目录读取 `config.json`，设置数据在旁边的 `设置数据/` 里。
 
 ---
 
@@ -446,6 +467,7 @@ python -m unittest discover -s dev/tests -v
 ## License
 
 MIT
+
 
 
 
