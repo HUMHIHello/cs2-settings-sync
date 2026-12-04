@@ -166,8 +166,8 @@ def menu(app) -> bool:
     ui.blank()
     ui.section("重置")
     ui.warn("以下操作会删除工具生成的数据，删除后无法恢复。")
-    options = [SCOPES[scope] for scope in ORDER] + ["返回"]
-    index = ui.choose("请选择重置范围", options, default=4)
-    if index == len(ORDER):
+    options = [SCOPES[scope] for scope in ORDER]
+    index = ui.choose("请选择重置范围", options, default=0, zero_returns=True)
+    if index < 0:
         return False
     return run(app, ORDER[index])

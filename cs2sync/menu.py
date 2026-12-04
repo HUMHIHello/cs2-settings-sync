@@ -63,12 +63,14 @@ def run(app) -> int:
                 _menu_force(app)
             elif choice == "4":
                 archive_menu(app)
+                continue
             elif choice == "5":
                 sync.run_maintain(app)
             elif choice == "6":
                 report.print_status(app)
             elif choice == "7":
                 settings_menu(app)
+                continue
             elif choice == "8":
                 report.print_doctor(app)
             elif choice == "9":
@@ -179,9 +181,10 @@ def archive_menu(app) -> None:
             "用某份归档回退（生成「强制替换」并立即同步）",
             "只生成「强制替换」，暂不同步",
             "删除某份归档",
-            "返回主菜单",
         ]
-        index = ui.choose("请选择", options, default=5)
+        index = ui.choose("请选择", options, default=0, zero_returns=True)
+        if index < 0:
+            return
         if index == 0:
             report.print_archives(app)
         elif index == 1:
@@ -251,8 +254,6 @@ def archive_menu(app) -> None:
                 ui.error(f"删除失败（文件可能被占用）：{entry.path}")
             ui.pause()
             continue
-        elif index == 4:
-            return
         ui.pause()
 
 
@@ -275,9 +276,10 @@ def settings_menu(app) -> None:
             "同步确认设置…（默认 Y/N）",
             "重新自动检测 Steam 路径",
             "查看 config.json",
-            "返回主菜单",
         ]
-        index = ui.choose("请选择要修改的项目", options, default=13)
+        index = ui.choose("请选择要修改的项目", options, default=0, zero_returns=True)
+        if index < 0:
+            return
         if index == 0:
             _change_userdata(app)
         elif index in (1, 2, 3):
@@ -312,8 +314,6 @@ def settings_menu(app) -> None:
                 ui.say(app.config.path.read_text(encoding="utf-8"))
             else:
                 ui.warn("config.json 还不存在（下次保存时创建）。")
-        elif index == 12:
-            return
 
 
 def _account_display_menu(app) -> None:
@@ -325,9 +325,10 @@ def _account_display_menu(app) -> None:
             f"昵称：{'开' if app.config.show_persona else '关'}",
             f"登录名：{'开' if app.config.show_account_name else '关'}",
             f"SteamID：{'开' if app.config.show_steam_id else '关'}（默认关）",
-            "返回",
         ]
-        index = ui.choose("请选择要切换的项目", options, default=4)
+        index = ui.choose("请选择要切换的项目", options, default=0, zero_returns=True)
+        if index < 0:
+            return
         if index == 0:
             app.config.data["display"]["show_persona"] = not app.config.show_persona
             app.save_config()
@@ -353,15 +354,14 @@ def _sync_files_menu(app) -> None:
         options = [
             f"同步保留：{len(app.config.skip_files)} 条（不覆盖不删除）",
             f"同步重置：{len(app.config.delete_files)} 条（从所有账号删除）",
-            "返回",
         ]
-        index = ui.choose("请选择要修改的清单", options, default=3)
+        index = ui.choose("请选择要修改的清单", options, default=0, zero_returns=True)
+        if index < 0:
+            return
         if index == 0:
             _change_skip_files(app)
         elif index == 1:
             _change_delete_files(app)
-        else:
-            return
 
 
 def _sync_confirm_menu(app) -> None:
@@ -374,9 +374,10 @@ def _sync_confirm_menu(app) -> None:
             f"同步前确认：{'开' if app.config.confirm_sync else '关'}",
             f"提取后立即同步：{'开' if app.config.confirm_extract_sync else '关'}",
             f"同步后打开 userdata：{'开' if app.config.open_userdata_after_sync else '关'}",
-            "返回",
         ]
-        index = ui.choose("请选择要切换的项目", options, default=4)
+        index = ui.choose("请选择要切换的项目", options, default=0, zero_returns=True)
+        if index < 0:
+            return
         if index == 0:
             app.config.data["sync"]["confirm_sync"] = not app.config.confirm_sync
             app.save_config()
@@ -422,7 +423,9 @@ def _redetect_userdata(app) -> None:
         _change_userdata(app)
         return
     options = [str(path) for path in valid] + ["手动输入路径"]
-    index = ui.choose("请选择", options, default=1)
+    index = ui.choose("请选择", options, default=1, zero_returns=True)
+    if index < 0:
+        return
     if index == len(valid):
         _change_userdata(app)
         return

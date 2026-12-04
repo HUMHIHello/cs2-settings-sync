@@ -223,20 +223,30 @@ def confirm(prompt: str, *, default: bool = False) -> bool:
         warn("请输入 Y 或 N。")
 
 
-def choose(prompt: str, options: Sequence[str], *, default: int = 1) -> int:
-    """从 1..N 的列表里选一项，返回 0 基索引。"""
+def choose(prompt: str, options: Sequence[str], *, default: int = 1, zero_returns: bool = False) -> int:
+    """从 1..N 的列表里选一项，返回 0 基索引。
+
+    zero_returns=True 时额外提供 ``0) 返回``，用户输入 0 返回 -1；
+    default 可以设为 0，表示直接回车就返回。
+    """
     for idx, option in enumerate(options, start=1):
         print(f"  {paint(str(idx), 'cyan')}) {option}")
+    if zero_returns:
+        print(f"  {paint('0', 'cyan')}) 返回")
     while True:
         answer = ask(prompt, str(default))
+        text = answer.strip()
+        if zero_returns and text == "0":
+            return -1
         try:
-            value = int(answer)
+            value = int(text)
         except ValueError:
             warn("请输入数字。")
             continue
         if 1 <= value <= len(options):
             return value - 1
-        warn(f"请输入 1 到 {len(options)} 之间的数字。")
+        hint = f"请输入 1 到 {len(options)} 之间的数字" + ("，或 0 返回。" if zero_returns else "。")
+        warn(hint)
 
 
 def pause() -> None:

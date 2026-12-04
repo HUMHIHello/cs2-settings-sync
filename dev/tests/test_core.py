@@ -699,6 +699,28 @@ class SteamUserTest(unittest.TestCase):
             self.assertEqual(users["76561198997846397"]["accountname"], "0zhangshuaibi0")
 
 
+class ChooseTest(unittest.TestCase):
+    """0 = 返回的菜单选择。"""
+
+    def test_zero_returns(self) -> None:
+        from cs2sync import ui
+
+        with mock.patch.object(ui, "_read_line", return_value="0"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ui.choose("选", ["a", "b"], default=0, zero_returns=True), -1)
+
+    def test_number_choice(self) -> None:
+        from cs2sync import ui
+
+        with mock.patch.object(ui, "_read_line", return_value="2"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ui.choose("选", ["a", "b"], default=1, zero_returns=True), 1)
+
+    def test_enter_defaults_to_zero_return(self) -> None:
+        from cs2sync import ui
+
+        with mock.patch.object(ui, "_read_line", return_value=""), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ui.choose("选", ["a", "b"], default=0, zero_returns=True), -1)
+
+
 class UtilTest(unittest.TestCase):
     def test_parse_date(self) -> None:
         self.assertEqual(util.parse_date("2026-10-07"), "2026-10-07")
