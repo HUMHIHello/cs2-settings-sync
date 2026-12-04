@@ -217,6 +217,8 @@ def archive_menu(app) -> None:
                     include=app.config.include_patterns,
                     exclude=app.config.exclude_patterns,
                     marker_template=app.config.marker_template,
+                    skip=app.config.skip_files,
+                    drop=app.config.delete_files,
                     schema=app.base_schema(),
                     volatile_keys=app.config.volatile_keys,
                 )
@@ -259,6 +261,7 @@ def settings_menu(app) -> None:
     while True:
         ui.blank()
         ui.section("设置")
+        ui.detail("规则用途", "保留/重置决定同步时怎么处理文件")
         options = [
             f"Steam userdata 路径：{app.config.userdata or '（未设置）'}",
             f"最新设置目录：{app.config.latest_dir}",
@@ -267,12 +270,14 @@ def settings_menu(app) -> None:
             f"覆盖前归档：{'开' if app.config.archive_before_overwrite else '关'}",
             f"总是强制覆盖：{'开' if app.config.always_overwrite else '关'}（关=内容一致就跳过）",
             f"默认说明（提取/维护时用）：{app.config.marker_note or '（空）'}",
-            f"指纹规则：{len(app.config.include_patterns)} 条包含 / {len(app.config.exclude_patterns)} 条排除",
+            "账号显示设置…（昵称 / 登录名 / SteamID）",
+            "同步文件处理…（保留 / 重置）",
+            "同步确认设置…（默认 Y/N）",
             "重新自动检测 Steam 路径",
             "查看 config.json",
             "返回主菜单",
         ]
-        index = ui.choose("请选择要修改的项目", options, default=11)
+        index = ui.choose("请选择要修改的项目", options, default=13)
         if index == 0:
             _change_userdata(app)
         elif index in (1, 2, 3):
@@ -294,16 +299,97 @@ def settings_menu(app) -> None:
             app.save_config()
             ui.ok("已保存")
         elif index == 7:
-            _change_patterns(app)
+            _account_display_menu(app)
         elif index == 8:
-            _redetect_userdata(app)
+            _sync_files_menu(app)
         elif index == 9:
+            _sync_confirm_menu(app)
+        elif index == 10:
+            _redetect_userdata(app)
+        elif index == 11:
             if app.config.path.exists():
                 ui.blank()
                 ui.say(app.config.path.read_text(encoding="utf-8"))
             else:
                 ui.warn("config.json 还不存在（下次保存时创建）。")
-        elif index == 10:
+        elif index == 12:
+            return
+
+
+def _account_display_menu(app) -> None:
+    """账号显示设置：昵称 / 登录名 / SteamID 的显示开关。"""
+    while True:
+        ui.blank()
+        ui.section("设置：账号显示")
+        options = [
+            f"昵称：{'开' if app.config.show_persona else '关'}",
+            f"登录名：{'开' if app.config.show_account_name else '关'}",
+            f"SteamID：{'开' if app.config.show_steam_id else '关'}（默认关）",
+            "返回",
+        ]
+        index = ui.choose("请选择要切换的项目", options, default=4)
+        if index == 0:
+            app.config.data["display"]["show_persona"] = not app.config.show_persona
+            app.save_config()
+            ui.ok(f"昵称显示：{'开' if app.config.show_persona else '关'}")
+        elif index == 1:
+            app.config.data["display"]["show_account_name"] = not app.config.show_account_name
+            app.save_config()
+            ui.ok(f"登录名显示：{'开' if app.config.show_account_name else '关'}")
+        elif index == 2:
+            app.config.data["display"]["show_steam_id"] = not app.config.show_steam_id
+            app.save_config()
+            ui.ok(f"SteamID 显示：{'开' if app.config.show_steam_id else '关'}")
+        else:
+            return
+
+
+def _sync_files_menu(app) -> None:
+    """同步文件处理：保留 / 重置两份清单。"""
+    while True:
+        ui.blank()
+        ui.section("设置：同步文件处理")
+        ui.detail("说明", "保留=账号保留自己的；重置=从所有账号删除")
+        options = [
+            f"同步保留：{len(app.config.skip_files)} 条（不覆盖不删除）",
+            f"同步重置：{len(app.config.delete_files)} 条（从所有账号删除）",
+            "返回",
+        ]
+        index = ui.choose("请选择要修改的清单", options, default=3)
+        if index == 0:
+            _change_skip_files(app)
+        elif index == 1:
+            _change_delete_files(app)
+        else:
+            return
+
+
+def _sync_confirm_menu(app) -> None:
+    """同步确认设置：几个 Y/N 询问的默认答案。"""
+    while True:
+        ui.blank()
+        ui.section("设置：同步确认")
+        ui.detail("说明", "开=询问时默认 Y（直接回车就是是），关=默认 N")
+        options = [
+            f"同步前确认：{'开' if app.config.confirm_sync else '关'}",
+            f"提取后立即同步：{'开' if app.config.confirm_extract_sync else '关'}",
+            f"同步后打开 userdata：{'开' if app.config.open_userdata_after_sync else '关'}",
+            "返回",
+        ]
+        index = ui.choose("请选择要切换的项目", options, default=4)
+        if index == 0:
+            app.config.data["sync"]["confirm_sync"] = not app.config.confirm_sync
+            app.save_config()
+            ui.ok(f"同步前确认默认：{'Y' if app.config.confirm_sync else 'N'}")
+        elif index == 1:
+            app.config.data["sync"]["confirm_extract_sync"] = not app.config.confirm_extract_sync
+            app.save_config()
+            ui.ok(f"提取后立即同步默认：{'Y' if app.config.confirm_extract_sync else 'N'}")
+        elif index == 2:
+            app.config.data["sync"]["open_userdata_after_sync"] = not app.config.open_userdata_after_sync
+            app.save_config()
+            ui.ok(f"同步后打开 userdata 默认：{'Y' if app.config.open_userdata_after_sync else 'N'}")
+        else:
             return
 
 
@@ -366,27 +452,50 @@ def _change_dir(app, field: str) -> None:
     ui.ok(f"已更新：{path}")
 
 
-def _change_patterns(app) -> None:
-    """编辑指纹的包含/排除规则（逗号分隔）。"""
+def _change_skip_files(app) -> None:
+    """编辑「同步时保留的文件」清单（逗号分隔的 glob）。"""
     ui.blank()
-    ui.detail("包含规则", "  ".join(app.config.include_patterns))
-    ui.detail("排除规则", "  ".join(app.config.exclude_patterns))
+    ui.detail("当前", "  ".join(app.config.skip_files) or "（空）")
     ui.say("")
-    raw = ui.ask("新的包含规则（逗号分隔，回车保持不变）", "")
-    if raw:
-        patterns = [item.strip() for item in raw.replace(";", ",").split(",") if item.strip()]
-        if not patterns:
-            ui.warn("至少保留一条规则；已忽略。")
-        else:
-            app.config.data["fingerprint"]["include"] = patterns
-            ui.ok(f"包含规则已更新（{len(patterns)} 条），可用「体检」查看效果")
-    raw = ui.ask("新的排除规则（逗号分隔，回车保持不变）", "")
-    if raw:
-        patterns = [item.strip() for item in raw.replace(";", ",").split(",") if item.strip()]
-        app.config.data["fingerprint"]["exclude"] = patterns
-        ui.ok(f"排除规则已更新（{len(patterns)} 条）")
+    ui.say("  清单里的文件同步时不会覆盖账号里已有的，也不会删除，并且不会从账号提取到基准。")
+    ui.say("  适合练习图存档这类想各账号保留自己的文件。支持 glob：* 不跨目录，** 跨目录。")
+    ui.say("  例如 **/workshop_saves/** 会保留每个账号自己的练习图存档。")
+    raw = ui.ask("新的保留清单（逗号分隔，回车保持；输入 - 清空）", "")
+    if not raw:
+        return
+    if raw.strip() == "-":
+        app.config.data["sync"]["skip_files"] = []
+        app.save_config()
+        ui.ok("保留清单已清空（同步会复制 730 里的全部文件）")
+        return
+    patterns = [item.strip() for item in raw.replace(";", ",").split(",") if item.strip()]
+    app.config.data["sync"]["skip_files"] = patterns
     app.save_config()
-    ui.info("提示：规则改动后，所有账号的指纹都会变化，下次同步会要求确认基准。")
+    ui.ok(f"保留清单已更新（{len(patterns)} 条）")
+    ui.info("提示：只影响之后的同步/提取/回退，已经写进账号的文件不会被删除。")
+
+
+def _change_delete_files(app) -> None:
+    """编辑「同步时删除重置的文件」清单（逗号分隔的 glob）。"""
+    ui.blank()
+    ui.detail("当前", "  ".join(app.config.delete_files) or "（空）")
+    ui.say("")
+    ui.say("  清单里的文件同步时会从所有账号删除（重置），也不会从账号提取到基准。")
+    ui.say("  适合语音屏蔽名单这类想每次清空的文件。支持 glob：* 不跨目录，** 跨目录。")
+    ui.say("  例如 **/voice_ban.dt 会删除所有账号 730 里的 remote/voice_ban.dt。")
+    raw = ui.ask("新的重置清单（逗号分隔，回车保持；输入 - 清空）", "")
+    if not raw:
+        return
+    if raw.strip() == "-":
+        app.config.data["sync"]["delete_files"] = []
+        app.save_config()
+        ui.ok("重置清单已清空（同步不会主动删除任何文件）")
+        return
+    patterns = [item.strip() for item in raw.replace(";", ",").split(",") if item.strip()]
+    app.config.data["sync"]["delete_files"] = patterns
+    app.save_config()
+    ui.ok(f"重置清单已更新（{len(patterns)} 条）")
+    ui.info("提示：只影响之后的同步/提取/回退；下次同步时才会真正删除账号里的文件。")
 
 
 

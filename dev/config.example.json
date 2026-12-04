@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 7,
   "steam_userdata": "",
   "dirs": {
     "latest": "设置数据/最新设置",
@@ -10,32 +10,49 @@
     "always_overwrite": true,
     "archive_before_overwrite": true,
     "delete_stale_markers": true,
-    "check_cs2_running": true
+    "check_cs2_running": true,
+    "skip_files": [
+      "**/workshop_saves/**"
+    ],
+    "delete_files": [
+      "**/voice_ban.dt"
+    ],
+    "confirm_sync": true,
+    "confirm_extract_sync": true,
+    "open_userdata_after_sync": true
   },
   "fingerprint": {
-    "include": [
-      "local/cfg/cs2_video.txt",
-      "local/cfg/cs2_user_convars_0_slot*.vcfg",
-      "local/cfg/cs2_user_keys_0_slot*.vcfg",
-      "local/cfg/gamestate_integration_*.cfg",
-      "remote/cs2_user_convars.vcfg",
-      "remote/cs2_user_keys.vcfg",
-      "remote/cfg/cs2_loadout_favorites.txt",
-      "remote/cfg/cs2_shuffle_slots.txt",
-      "remote/cfg/csgo_saved_item_shuffles.txt"
-    ],
+    "include": [],
     "exclude": [
       "**/*.log",
       "**/*.tmp",
       "**/*.dmp",
+      "**/cache/**",
       "**/*_lastclouded",
-      "**/cache/**"
+      "**/*.bak",
+      "**/voice_ban.dt",
+      "**/socache.dt",
+      "**/trustedlaunch.cfg",
+      "**/cnlauncher.txt",
+      "**/remotecache.vdf",
+      "**/gamestate_integration_*.cfg",
+      "**/cs2_loadout_favorites.txt",
+      "**/cs2_preferred_items.txt",
+      "**/cs2_shuffle_slots.txt",
+      "**/csgo_saved_item_shuffles.txt",
+      "**/workshop_saves/**",
+      "**/pet/**"
     ],
     "volatile_keys": [
       "name",
       "player_teamplayedlast",
       "version"
     ]
+  },
+  "display": {
+    "show_persona": true,
+    "show_account_name": true,
+    "show_steam_id": false
   },
   "marker": {
     "filename_template": "[{date}]最后一次变更730({note}).txt",

@@ -260,6 +260,8 @@ def prepare_force(
     include: list[str],
     exclude: list[str],
     marker_template: str,
+    skip: list[str] | None = None,
+    drop: list[str] | None = None,
     schema: dict[str, set[str]] | None = None,
     volatile_keys: list[str] | None = None,
 ) -> None:
@@ -273,6 +275,8 @@ def prepare_force(
         folder,
         include=include,
         exclude=exclude,
+        skip=skip,
+        drop=drop,
         expected_digest=entry.fingerprint,
         schema=schema,
         volatile_keys=volatile_keys,

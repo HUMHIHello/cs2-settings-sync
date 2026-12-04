@@ -106,6 +106,24 @@ def print_status(app) -> int:
                 f"{util.date_label(winner.date, '无日期')} · 指纹 {winner.short} · {winner.count} 个账号",
             )
 
+    if app.config.show_persona or app.config.show_account_name or app.config.show_steam_id:
+        from . import steamuser
+
+        users = steamuser.load_login_users(app.config.userdata)
+        ui.blank()
+        ui.detail("账号信息", "Steam 昵称 / 登录名（来自 loginusers.vdf，离线读取）")
+        for account in accounts:
+            ui.say(
+                "    "
+                + steamuser.describe(
+                    account.account_id,
+                    persona=app.config.show_persona,
+                    account_name=app.config.show_account_name,
+                    steam_id=app.config.show_steam_id,
+                    users=users,
+                )
+            )
+
     ui.blank()
     ui.section("强制替换")
     if app.force730.is_dir() or any(app.force_dir.glob("*.txt")):
@@ -227,8 +245,8 @@ def print_doctor(app) -> int:
         if path.parent == folder and markers.is_marker_name(path.name):
             rows.append(["标记", relative, size, "-", "-"])
             continue
-        is_key = any(fp_mod.matches(relative, pattern) for pattern in include)
         is_excluded = any(fp_mod.matches(relative, pattern) for pattern in exclude)
+        is_key = not include or any(fp_mod.matches(relative, pattern) for pattern in include)
         if is_key and not is_excluded:
             mark = "设置"
             digest = base_fp.files.get(relative, "-")[:8]
@@ -249,7 +267,7 @@ def print_doctor(app) -> int:
     ui.info("「标记」是本工具的标记 txt（放在 730 内），不参与指纹比较。")
     ui.detail("易变项", "  ".join(app.config.volatile_keys) or "（无）")
     ui.info("易变项（玩家名、上次阵营、配置版本号等）不参与比较；游戏更新新增的设置项也会被忽略。")
-    ui.detail("包含规则", "  ".join(include) or "（未设置，使用全部文件）")
+    ui.detail("包含规则", "  ".join(include) or "（不设置：扫描全部文件，靠下面的排除规则）")
     ui.detail("排除规则", "  ".join(exclude) or "（无）")
     if not base_fp.files:
         ui.warn("警告：没有任何文件匹配包含规则，指纹回退为整个目录，可能不稳定。")
@@ -281,10 +299,35 @@ def print_help() -> int:
         "  保存后下次同步/维护会自动读取并同步到所有账号，不需要专门用脚本改。",
         "  脚本设置里的「默认说明」只在提取/维护时作为输入框的默认值。",
         "",
+        "730 里都有什么文件（按用途分四类）",
+        "  【设置】会同步、也参与“内容是否一致”的判断：",
+        "    cs2_user_convars_0_slot0.vcfg    灵敏度/准星/视角/购买轮盘/手柄",
+        "    cs2_user_keys_0_slot0.vcfg       键位绑定",
+        "    cs2_video.txt                    分辨率/画质/全屏",
+        "    cs2_machine_convars.vcfg         音量/雷达/HUD/fps_max/观战/地图池",
+        "    remote/cs2_user_convars.vcfg、remote/cs2_user_keys.vcfg  上面两项的云端镜像",
+        "    cs2_user_keys_0_slot1/2/3.vcfg   另外几套键位配置槽（没用时是空的）",
+        "  【保留】不同步：workshop_saves/**  创意工坊练习图存档（各账号保留自己的）",
+        "  【重置】同步删除：voice_ban.dt     语音屏蔽名单",
+        "  【账号私有】会被复制，但游戏启动后自己重写：",
+        "    trustedlaunch.cfg 本机信任记录；socache.dt 会话缓存；remotecache.vdf 云缓存；",
+        "    cs2_loadout_favorites.txt 配装收藏；cs2_preferred_items.txt 购买菜单偏好；",
+        "    cs2_shuffle_slots.txt、csgo_saved_item_shuffles.txt 随机皮肤槽位；",
+        "    gamestate_integration_*.cfg 5E 等第三方接口；cnlauncher.txt 国服标记。",
+        "  【缓存/备份】可删：*.vcfg_lastclouded 云副本；*.bak 视频设置备份。",
+        "  【工具标记】[日期]最后一次变更730(说明).txt",
+        "  完整逐文件说明见根目录的 730文件说明.md；保留/重置清单在「7 设置 → 同步文件处理」里改。",
+        "",
+        "账号信息（昵称 / 登录名 / SteamID）",
+        "  userdata 下的数字是 Steam 的 AccountID；SteamID64 = 76561197960265728 + AccountID。",
+        "  昵称和登录名来自 Steam 自己的 config/loginusers.vdf，离线读取；改名后要重新登录才更新。",
+        "  状态页和「打开目录」默认显示昵称、登录名；SteamID 默认关闭，可在「7 设置 → 账号显示」里打开。",
+        "  想要实时昵称才需要联网（Steam 社区/API），本地拿不到实时值。",
+        "",
         "同步之后",
         "  启动 CS2 进游戏确认设置是否生效；如果没生效，说明被云同步覆盖了，退出游戏后再同步一次即可。",
-        "  同步结束时可以直接选「打开 userdata」查看结果；也可以随时用菜单 O / python main.py open，",
-        "  查看各账号 730 里是否写入了标记 txt（还能按编号打开某个账号的 730）。",
+        "  同步结束会问「是否现在打开 userdata」，默认 Y（可在「7 设置 → 同步确认」里改成 N）。",
+        "  菜单 O 会先列出账号：输入编号打开那个账号的 730，输入 0 打开 userdata 根目录，回车取消。",
         "",
         "Steam 云同步提醒",
         "  云同步会在启动游戏时用云端设置覆盖本地设置，而且通常会自己重新开启。",

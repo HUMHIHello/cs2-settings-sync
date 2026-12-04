@@ -115,6 +115,42 @@ def _cleanup_stale(parent: Path, name: str) -> None:
             continue
 
 
+def _skip_ignore(src: Path, skip: list[str]):
+    """给 copytree 用：按相对路径的 glob 跳过文件/目录。"""
+
+    def ignore(directory: str, names: list[str]) -> list[str]:
+        ignored: list[str] = []
+        for name in names:
+            full = os.path.join(directory, name)
+            try:
+                relative = Path(os.path.relpath(full, src)).as_posix()
+            except ValueError:
+                continue
+            if any(fingerprint.matches(relative, pattern) for pattern in skip):
+                ignored.append(name)
+        return ignored
+
+    return ignore
+
+
+def _restore_skipped(dst: Path, temp: Path, skip: list[str]) -> None:
+    """把目标目录里被跳过的文件复制回临时目录，保证账号原有的这份不被覆盖/删除。"""
+    if not dst.is_dir():
+        return
+    for path in dst.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        relative = path.relative_to(dst).as_posix()
+        if not any(fingerprint.matches(relative, pattern) for pattern in skip):
+            continue
+        target = temp / relative
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+        except OSError:
+            continue
+
+
 def replace_tree(
     src: Path,
     dst: Path,
@@ -122,6 +158,8 @@ def replace_tree(
     verify: bool = True,
     include: list[str] | None = None,
     exclude: list[str] | None = None,
+    skip: list[str] | None = None,
+    drop: list[str] | None = None,
     expected_digest: str | None = None,
     schema: dict[str, set[str]] | None = None,
     volatile_keys: list[str] | None = None,
@@ -131,9 +169,18 @@ def replace_tree(
     步骤：复制到同卷临时目录 → 校验指纹 → 旧目录改名备份 → 临时目录改名 → 删备份。
     任一步失败都会尽量把 dst 恢复原状。复制会保留源文件的只读属性，
     但游戏要能继续写 730，所以最后统一清掉只读。
+
+    skip 里的文件（glob，相对 730 根）不会从 src 复制，且 dst 里原有的这份会被保留，
+    既不覆盖也不删除——用于“账号保留自己这份”的文件。
+    drop 里的文件同样不会从 src 复制，但 dst 里原有的也不会保留，最终就从 dst 消失了
+    ——用于“重置/删除”的文件。两边冲突时 drop 优先。
     """
     if not src.is_dir():
         raise FileNotFoundError(f"源目录不存在：{src}")
+    skip_patterns = [str(pattern).strip() for pattern in (skip or []) if str(pattern).strip()]
+    drop_patterns = [str(pattern).strip() for pattern in (drop or []) if str(pattern).strip()]
+    ignore_patterns = skip_patterns + drop_patterns
+    restore_patterns = [pattern for pattern in skip_patterns if pattern not in drop_patterns]
     dst.parent.mkdir(parents=True, exist_ok=True)
     _cleanup_stale(dst.parent, dst.name)
     token = f"{os.getpid()}-{secrets.token_hex(3)}"
@@ -142,12 +189,16 @@ def replace_tree(
 
     safe_rmtree(temp)
     try:
-        shutil.copytree(src, temp)
+        shutil.copytree(
+            src, temp, ignore=_skip_ignore(src, ignore_patterns) if ignore_patterns else None
+        )
+        if restore_patterns:
+            _restore_skipped(dst, temp, restore_patterns)
         if verify:
             only = include if include is not None else []
-            skip = exclude if exclude is not None else []
+            skip_ = exclude if exclude is not None else []
             copied = fingerprint.compute(
-                temp, only, skip, schema=schema, volatile_keys=volatile_keys
+                temp, only, skip_, schema=schema, volatile_keys=volatile_keys
             )
             if expected_digest and copied.digest != expected_digest:
                 raise OSError(

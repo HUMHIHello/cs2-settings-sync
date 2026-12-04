@@ -18,8 +18,13 @@ CONFIG_NAME = "config.json"
 MANIFEST_NAME = "manifest.json"
 LEGACY_CONFIG_NAME = "config.txt"
 
-#: 指纹只统计这些「设置文件」，账号目录里的缓存、登录态、信任列表、工坊存档不参与比较。
-DEFAULT_INCLUDE = [
+#: 指纹默认不设置「包含规则」：扫描 730 里的全部文件，再用排除清单去掉非设置文件。
+#: 这样游戏以后新增设置文件（哪怕改了名字）也会自动参与比较，不会因为白名单没更新而漏掉；
+#: 就算排除规则以后失效，也只是多比较了文件，不会导致同步失效。
+DEFAULT_INCLUDE: list[str] = []
+
+#: 旧版本（v4 及以前）的默认包含规则，升级时用来判断用户是否改过。
+LEGACY_INCLUDE = [
     "local/cfg/cs2_video.txt",
     "local/cfg/cs2_user_convars_0_slot*.vcfg",
     "local/cfg/cs2_user_keys_0_slot*.vcfg",
@@ -31,8 +36,39 @@ DEFAULT_INCLUDE = [
     "remote/cfg/csgo_saved_item_shuffles.txt",
 ]
 
-#: 即使被上面命中也要排除的易变文件。
+#: 指纹不统计的文件（排除清单）：日志、缓存、备份、登录/会话、物品引用、工坊存档、第三方接口。
+#: 默认不写包含规则，所以这里的每一项都很重要；漏掉的非设置文件会被算进指纹。
 DEFAULT_EXCLUDE = [
+    # 日志 / 临时 / 崩溃转储 / 缓存目录
+    "**/*.log",
+    "**/*.tmp",
+    "**/*.dmp",
+    "**/cache/**",
+    # Steam 云同步副本与备份
+    "**/*_lastclouded",
+    "**/*.bak",
+    # 账号私有：语音名单、会话缓存、本机信任记录、国服标记
+    "**/voice_ban.dt",
+    "**/socache.dt",
+    "**/trustedlaunch.cfg",
+    "**/cnlauncher.txt",
+    # Steam 云缓存
+    "**/remotecache.vdf",
+    # 第三方数据接口（5E 等）
+    "**/gamestate_integration_*.cfg",
+    # 物品引用 / 配装 / 随机槽位（账号私有，每局会变）
+    "**/cs2_loadout_favorites.txt",
+    "**/cs2_preferred_items.txt",
+    "**/cs2_shuffle_slots.txt",
+    "**/csgo_saved_item_shuffles.txt",
+    # 创意工坊练习图存档
+    "**/workshop_saves/**",
+    # 宠物等游戏过程数据
+    "**/pet/**",
+]
+
+#: 旧版本（v4 及以前）的默认排除规则，升级时用来判断用户是否改过。
+LEGACY_EXCLUDE = [
     "**/*.log",
     "**/*.tmp",
     "**/*.dmp",
@@ -40,7 +76,17 @@ DEFAULT_EXCLUDE = [
     "**/cache/**",
 ]
 
-CONFIG_VERSION = 3
+#: 同步时「保留」的文件：不覆盖、不删除账号里已有的，也不会从账号提取到基准。
+DEFAULT_SKIP_FILES = [
+    "**/workshop_saves/**",
+]
+
+#: 同步时「重置」的文件：从所有账号删除，也不会从账号提取到基准。
+DEFAULT_DELETE_FILES = [
+    "**/voice_ban.dt",
+]
+
+CONFIG_VERSION = 7
 
 #: v2 及以前使用的标记文件名模板（日期没有方括号），升级时替换成新默认值
 LEGACY_MARKER_TEMPLATE = "{date}最后一次变更730({note}).txt"
@@ -58,11 +104,21 @@ DEFAULTS: dict[str, Any] = {
         "archive_before_overwrite": True,
         "delete_stale_markers": True,
         "check_cs2_running": True,
+        "skip_files": list(DEFAULT_SKIP_FILES),
+        "delete_files": list(DEFAULT_DELETE_FILES),
+        "confirm_sync": True,
+        "confirm_extract_sync": True,
+        "open_userdata_after_sync": True,
     },
     "fingerprint": {
         "include": list(DEFAULT_INCLUDE),
         "exclude": list(DEFAULT_EXCLUDE),
         "volatile_keys": list(DEFAULT_VOLATILE_KEYS),
+    },
+    "display": {
+        "show_persona": True,
+        "show_account_name": True,
+        "show_steam_id": False,
     },
     "marker": {
         "filename_template": "[{date}]最后一次变更730({note}).txt",
@@ -80,14 +136,19 @@ def _migrate(data: dict[str, Any]) -> dict[str, Any]:
     """升级旧配置。
 
     - v1 → v2：指纹只比设置项（旧规则会把易变文件也算进去）；
-    - v2 → v3：标记文件名改用 ``[日期]`` 前缀。
+    - v2 → v3：标记文件名改用 ``[日期]`` 前缀；
+    - v3 → v4：新增「同步时跳过的文件」清单（默认跳过 voice_ban.dt）；
+    - v4 → v5：指纹改成“只写排除清单”，同步清单拆成
+      「保留」（workshop_saves）和「重置」（voice_ban.dt）；
+    - v5 → v6：新增账号信息显示开关（昵称/登录名默认开，SteamID 默认关）；
+    - v6 → v7：新增几个同步确认项的默认答案（同步前确认、提取后立即同步、同步后打开 userdata）。
     """
     version = int(data.get("version") or 1)
     if version >= CONFIG_VERSION:
         return data
     if version < 2:
         fingerprint_cfg = data.setdefault("fingerprint", {})
-        fingerprint_cfg["include"] = list(DEFAULT_INCLUDE)
+        fingerprint_cfg["include"] = []
         fingerprint_cfg["exclude"] = list(DEFAULT_EXCLUDE)
         fingerprint_cfg["volatile_keys"] = list(DEFAULT_VOLATILE_KEYS)
     if version < 3:
@@ -95,6 +156,31 @@ def _migrate(data: dict[str, Any]) -> dict[str, Any]:
         template = str(marker_cfg.get("filename_template") or "")
         if not template or template == LEGACY_MARKER_TEMPLATE:
             marker_cfg["filename_template"] = DEFAULTS["marker"]["filename_template"]
+    if version < 4:
+        sync_cfg = data.setdefault("sync", {})
+        if "skip_files" not in sync_cfg:
+            sync_cfg["skip_files"] = ["**/voice_ban.dt"]
+    if version < 5:
+        fingerprint_cfg = data.setdefault("fingerprint", {})
+        include = fingerprint_cfg.get("include")
+        if not include or list(include) == LEGACY_INCLUDE:
+            fingerprint_cfg["include"] = []
+        exclude = fingerprint_cfg.get("exclude")
+        if not exclude or list(exclude) == LEGACY_EXCLUDE:
+            fingerprint_cfg["exclude"] = list(DEFAULT_EXCLUDE)
+        sync_cfg = data.setdefault("sync", {})
+        if list(sync_cfg.get("skip_files") or []) == ["**/voice_ban.dt"]:
+            sync_cfg["skip_files"] = list(DEFAULT_SKIP_FILES)
+        if "delete_files" not in sync_cfg:
+            sync_cfg["delete_files"] = list(DEFAULT_DELETE_FILES)
+    if version < 6:
+        display_cfg = data.setdefault("display", {})
+        for key, value in DEFAULTS["display"].items():
+            display_cfg.setdefault(key, value)
+    if version < 7:
+        sync_cfg = data.setdefault("sync", {})
+        for key in ("confirm_sync", "confirm_extract_sync", "open_userdata_after_sync"):
+            sync_cfg.setdefault(key, DEFAULTS["sync"][key])
     data["version"] = CONFIG_VERSION
     return data
 
@@ -237,6 +323,46 @@ class Config:
     @property
     def check_cs2_running(self) -> bool:
         return bool(self.data["sync"].get("check_cs2_running", True))
+
+    @property
+    def skip_files(self) -> list[str]:
+        """同步时保留的文件 glob（不覆盖、不删除账号里已有的这份）。"""
+        return [str(p) for p in self.data["sync"].get("skip_files", DEFAULT_SKIP_FILES)]
+
+    @property
+    def delete_files(self) -> list[str]:
+        """同步时重置的文件 glob（从账号删除；提取时也不带进基准）。"""
+        return [str(p) for p in self.data["sync"].get("delete_files", DEFAULT_DELETE_FILES)]
+
+    @property
+    def show_persona(self) -> bool:
+        """账号列表里是否显示 Steam 昵称。"""
+        return bool(self.data.get("display", {}).get("show_persona", True))
+
+    @property
+    def show_account_name(self) -> bool:
+        """账号列表里是否显示登录名（AccountName）。"""
+        return bool(self.data.get("display", {}).get("show_account_name", True))
+
+    @property
+    def show_steam_id(self) -> bool:
+        """账号列表里是否显示 SteamID64。"""
+        return bool(self.data.get("display", {}).get("show_steam_id", False))
+
+    @property
+    def confirm_sync(self) -> bool:
+        """同步前“确认开始同步？”的默认答案。"""
+        return bool(self.data["sync"].get("confirm_sync", True))
+
+    @property
+    def confirm_extract_sync(self) -> bool:
+        """提取后“是否立即同步？”的默认答案。"""
+        return bool(self.data["sync"].get("confirm_extract_sync", True))
+
+    @property
+    def open_userdata_after_sync(self) -> bool:
+        """同步后“是否打开 userdata？”的默认答案。"""
+        return bool(self.data["sync"].get("open_userdata_after_sync", True))
 
     @property
     def include_patterns(self) -> list[str]:

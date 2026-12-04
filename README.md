@@ -46,8 +46,10 @@
 | 一键回退 | 任意历史归档可生成为「强制替换」，同步一次即可回到旧设置 |
 | 原子覆盖 | 先复制到临时目录并校验，再换名替换；失败时账号原设置不丢 |
 | 防呆 | 检测 `cs2.exe` 是否在运行、路径是否有效、目标是否被占用 |
+| 保留 / 重置 | 同步时可按清单“保留”账号私有文件（默认 `workshop_saves`）或“删除重置”（默认 `voice_ban.dt`）；菜单 `7 设置` 可改 |
+| 账号信息 | 状态页和「打开目录」显示账号昵称、登录名（离线读 Steam 的 `loginusers.vdf`）；SteamID 默认关闭，可打开 |
 | 同步后确认 | 同步结束提醒启动游戏检查设置是否生效；没生效说明被云同步覆盖，再同步一次即可 |
-| 打开目录 | 菜单 `O` / `python main.py open` 打开 userdata，可直接查看各账号 730 里是否写入了标记 |
+| 打开目录 | 菜单 `O` 先列出账号：输入编号打开该账号 730，`0` 打开 userdata 根目录，回车取消；命令行 `open` 直接打开 userdata |
 | 标记文件 | `[日期]最后一次变更730(说明).txt`，放在各自的 `730` 文件夹里；日期和说明都可以随手改（改内容或改文件名都行），同步时自动生效 |
 | 兼容旧版 | 自动迁移旧 `config.txt`；旧版归档目录照常识别 |
 
@@ -83,6 +85,7 @@ CS2 设置同步器（cs2-settings-sync）/
 ├─ config.json             本机配置（自动生成，不提交）
 ├─ manifest.json           基准指纹记录（自动生成，不提交）
 ├─ README.md / LICENSE
+├─ 730文件说明.md            730 里每个文件的用途说明
 └─ dev/                    开发用，日常可以整个删掉
    ├─ tests/test_core.py
    ├─ tools/build_pyz.py
@@ -202,26 +205,27 @@ video.cfg/setting.defaultres    = 1920
 
 所以“进游戏后文件变了”不会造成误判，只有真正的设置值不同（灵敏度、准星、键位、分辨率……）才会被识别。
 
-默认参与比较的文件（可用 `config.json` 的 `fingerprint.include` 增删）：
+默认**不写包含规则**：扫描 730 里的全部文件，再用 `fingerprint.exclude` 去掉非设置文件。
+这样实际参与比较的就是下面这些设置文件，游戏以后新增/改名的设置文件也会自动参与：
 
 ```
 local/cfg/cs2_video.txt
 local/cfg/cs2_user_convars_0_slot*.vcfg
 local/cfg/cs2_user_keys_0_slot*.vcfg
-local/cfg/gamestate_integration_*.cfg
+local/cfg/cs2_machine_convars.vcfg
 remote/cs2_user_convars.vcfg
 remote/cs2_user_keys.vcfg
-remote/cfg/cs2_loadout_favorites.txt
-remote/cfg/cs2_shuffle_slots.txt
-remote/cfg/csgo_saved_item_shuffles.txt
 ```
 
-刻意 **不** 参与的文件：
+刻意 **不** 参与的文件（默认排除清单，见 [730 里的文件都是什么](#730-里的文件都是什么)）：
 
 - 登录态/机器数据：`socache.dt`、`voice_ban.dt`、`trustedlaunch.cfg`、`cnlauncher.txt`、`remotecache.vdf`、`*.bak`、`*_lastclouded`；
-- 游戏过程数据：`remote/cfg/cs2_preferred_items.txt`（对局里会不停变）、`remote/cfg/workshop_saves/**`、`remote/pet/**`。
+- 游戏过程数据：`remote/cfg/cs2_preferred_items.txt`（对局里会不停变）、`cs2_loadout_favorites.txt`、两个随机槽位文件、`workshop_saves/**`；
+- 第三方接口：`gamestate_integration_*.cfg`（5E 等）。
 
-这些文件仍然会被完整复制（同步的是整个 730），只是不参与“是否一致”的判断。
+只写排除规则的好处：游戏以后新增设置文件（哪怕改名）也会自动参与比较；就算排除规则以后失效，最多是多比较了几个文件，不会导致同步失效。
+
+大部分文件仍然会被复制（同步的是整个 730），只是不参与“是否一致”的判断；`voice_ban.dt` 和 `workshop_saves` 例外，分别按「重置」和「保留」处理。
 `体检`（菜单 8）会列出每个文件参与比较的设置项数量，方便确认规则。
 
 ### 投票：不猜“谁最新”，只看“谁最像多数”
@@ -259,6 +263,36 @@ remote/cfg/csgo_saved_item_shuffles.txt
 
 任何一步出错都会回滚，账号不会出现“删掉了但没复制进去”的状态。
 
+### 730 里的文件都是什么
+
+完整的逐文件说明（每个文件是什么、哪些能删、装备存在哪、常见问题）见 **[730文件说明.md](730文件说明.md)**。下面是速查表：
+
+一个账号的 730 里通常有 20 多个文件，按用途可以分四类：
+
+| 类别 | 文件 | 说明 |
+| --- | --- | --- |
+| 设置（会同步） | `local/cfg/cs2_user_convars_0_slot0.vcfg` | 灵敏度、准星、视角、购买轮盘、手柄等 98 项 |
+| | `local/cfg/cs2_user_keys_0_slot0.vcfg` | 键位绑定 |
+| | `local/cfg/cs2_video.txt` | 分辨率、画质、全屏方式等视频设置 |
+| | `local/cfg/cs2_machine_convars.vcfg` | 音量、雷达、HUD、`fps_max`、观战、地图池等偏好 |
+| | `remote/cs2_user_convars.vcfg`、`remote/cs2_user_keys.vcfg` | 上面两个设置文件的云端镜像 |
+| | `cs2_user_keys_0_slot1/2/3.vcfg` | 另外几套键位配置槽（没用时是空文件） |
+| 保留 / 重置（按清单） | `remote/voice_ban.dt` | 语音屏蔽名单，默认「重置」：同步时从所有账号删除，也不进基准 |
+| | `remote/cfg/workshop_saves/**` | 创意工坊练习图存档，默认「保留」：各账号保留自己的，也不进基准 |
+| 账号私有（会被复制，游戏启动后自己重写） | `local/cfg/trustedlaunch.cfg` | 本机 Trusted Launch 的模块签名记录 |
+| | `local/socache.dt`、`remote/socache.dt` | Steam 会话缓存 |
+| | `remote/cfg/cs2_loadout_favorites.txt` | 配装收藏的物品 ID |
+| | `remote/cfg/cs2_preferred_items.txt` | 购买菜单各槽位上次选中的物品 ID |
+| | `remote/cfg/cs2_shuffle_slots.txt`、`csgo_saved_item_shuffles.txt` | 随机皮肤槽位（没设置过就是空的） |
+| | `local/cfg/gamestate_integration_*.cfg` | 5E 等第三方工具的数据接口 |
+| | `local/cnlauncher.txt` | 完美世界国服启动器标记 |
+| 云缓存/备份（可删） | `*.vcfg_lastclouded` | Steam 云同步副本，内容与对应文件相同 |
+| | `remotecache.vdf` | Steam 云缓存记录 |
+| | `cs2_video.txt.bak` | 游戏改视频设置时留下的旧备份 |
+| 工具标记 | `[日期]最后一次变更730(说明).txt` | 本工具写的同步标记 |
+
+默认 `voice_ban.dt` 在「重置」清单（`sync.delete_files`）、`workshop_saves` 在「保留」清单（`sync.skip_files`），其余文件仍会整目录复制；账号私有的那些被复制过去后，游戏启动时会用本账号的数据重写，所以不必手动干预。想保留 / 重置更多文件，在菜单 `7 设置` 里改对应清单即可。
+
 ---
 
 ## 配置（config.json）
@@ -275,9 +309,17 @@ remote/cfg/csgo_saved_item_shuffles.txt
 | `sync.archive_before_overwrite` | `true` | 覆盖前是否归档旧设置 |
 | `sync.delete_stale_markers` | `true` | 写入新标记时，删除同目录（730 内）旧的标记 txt |
 | `sync.check_cs2_running` | `true` | 检测到 `cs2.exe` 时拒绝同步 |
-| `fingerprint.include` | 见上 | 参与比较的文件 glob（`*` 不跨目录，`**` 跨目录） |
-| `fingerprint.exclude` | 见上 | 强制排除的 glob |
+| `sync.skip_files` | `["**/workshop_saves/**"]` | 同步时“保留”的文件（glob）：不覆盖、不删除账号里已有的，也不从账号提取到基准 |
+| `sync.delete_files` | `["**/voice_ban.dt"]` | 同步时“重置”的文件（glob）：从所有账号删除，也不从账号提取到基准 |
+| `fingerprint.include` | `[]`（不写） | 包含规则默认留空：扫描 730 里的全部文件，靠排除规则去掉非设置文件；这样游戏以后新增设置文件也会自动参与 |
+| `fingerprint.exclude` | 见上 | 判断“内容是否一致”时忽略的文件（日志、缓存、备份、登录会话、物品引用、练习图存档、第三方接口等）；菜单里不显示，需要时手改 `config.json` |
 | `fingerprint.volatile_keys` | `name`、`player_teamplayedlast`、`version` | 不参与比较的易变设置项（按最后一段、忽略大小写匹配） |
+| `display.show_persona` | `true` | 账号列表是否显示 Steam 昵称（来自 `loginusers.vdf`，离线） |
+| `display.show_account_name` | `true` | 账号列表是否显示登录名（AccountName） |
+| `display.show_steam_id` | `false` | 账号列表是否显示 SteamID64 |
+| `sync.confirm_sync` | `true` | 同步前“确认开始同步？”的默认答案 |
+| `sync.confirm_extract_sync` | `true` | 提取后“是否立即同步？”的默认答案 |
+| `sync.open_userdata_after_sync` | `true` | 同步后“是否打开 userdata？”的默认答案（默认 Y） |
 | `marker.filename_template` | `[{date}]最后一次变更730({note}).txt` | 标记文件名模板（日期用 `[]`、说明用 `()`） |
 | `marker.note` | `灵敏度应为1.52 0.62` | 默认说明文字，只在提取/维护时作为输入框默认值；说明为空时自动省略括号 |
 | `manifest` | `manifest.json` | 基准记录文件位置 |
@@ -286,9 +328,15 @@ remote/cfg/csgo_saved_item_shuffles.txt
 `manifest.json` 记录基准的设置项指纹、来源账号、日期、说明和提取时间。
 它缺失或与实际内容不符时，工具不会静默同步，而是先问你。
 
-> 旧版本的 `config.json`（`version: 1` / `version: 2`）会在首次运行时自动升级到 `version: 3`：
+> 旧版本的 `config.json`（`version: 1` ~ `6`）会在首次运行时自动升级到 `version: 7`：
 > `version: 1` 换成“只比设置项”的新规则，`version: 2` 把默认的标记文件名模板换成带 `[日期]` 的版本
-> （自定义过的模板不会被改）。
+> （自定义过的模板不会被改），`version: 3` 增加「同步时跳过的文件」清单，
+> `version: 4` 把指纹改成“只写排除规则”，并把同步清单拆成「保留」（`workshop_saves`）和
+> 「重置」（`voice_ban.dt`），`version: 5` 增加账号信息显示开关，
+> `version: 6` 增加同步确认项的默认答案（同步前确认 / 提取后同步 / 同步后打开 userdata）。
+>
+> 因为指纹规则从“白名单”改成“只写排除”，升级后第一次同步会提示“内容与基准记录不一致”，
+> 确认一次（选“确认为新基准”）即可，之后各账号指纹会保持一致。
 
 ---
 
@@ -349,6 +397,12 @@ python main.py --yes sync          非交互（全部用默认答案）
 说明这次写入被 Steam 云同步覆盖了：退出游戏后再运行一次「同步」即可。
 也可以用菜单 `O`（或 `python main.py open`）打开 userdata，确认各账号的 `730` 里
 有没有这次写入的 `[日期]最后一次变更730(说明).txt`。
+
+**怎么知道 userdata 下的数字是哪个账号？**
+userdata 文件夹名是 Steam 的 AccountID，`SteamID64 = 76561197960265728 + AccountID`。
+昵称和登录名从 Steam 自己的 `config/loginusers.vdf` 离线读取（是上次登录时的快照，改名后要重新登录才更新）。
+状态页和菜单 `O` 会显示 `1037580669 hum?（0zhangshuaibi0）` 这样的信息；SteamID 默认不显示，
+可以在菜单 `7 设置` 里打开。想要实时昵称才需要联网。
 
 **同步时提示 CS2 正在运行。**
 游戏运行时会持续写 730，此时覆盖可能损坏设置。请完全退出 CS2（含后台进程）再同步。
@@ -434,6 +488,7 @@ cs2sync/
 ├─ app.py          运行环境（配置、路径、基准校验、账号扫描）
 ├─ sync.py         同步 / 提取 / 维护 / 回退流程
 ├─ opener.py       用文件管理器打开 userdata / 账号 730
+├─ steamuser.py    账号 ID ↔ SteamID64 / 昵称（读 loginusers.vdf）
 ├─ archive.py      归档写入、同内容复用、强制替换
 ├─ accounts.py     账号扫描与多数投票
 ├─ fingerprint.py  指纹计算、差异比较

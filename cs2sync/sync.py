@@ -305,7 +305,7 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
     )
     if dry_run:
         return 0
-    if not auto and not ui.confirm("确认开始同步？", default=True):
+    if not auto and not ui.confirm("确认开始同步？", default=app.config.confirm_sync):
         ui.warn("已取消。")
         return 2
 
@@ -353,6 +353,8 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
                 account.folder730,
                 include=app.config.include_patterns,
                 exclude=app.config.exclude_patterns,
+                skip=app.config.skip_files,
+                drop=app.config.delete_files,
                 expected_digest=source.fp.digest,
                 schema=app.base_schema(),
                 volatile_keys=app.config.volatile_keys,
@@ -434,7 +436,7 @@ def _offer_open_userdata(app, *, auto: bool) -> None:
     userdata = app.config.userdata
     if userdata is None or not userdata.is_dir():
         return
-    if not ui.confirm("是否现在打开 userdata 文件夹，查看写入结果？", default=False):
+    if not ui.confirm("是否现在打开 userdata 文件夹，查看写入结果？", default=app.config.open_userdata_after_sync):
         return
     opener.open_userdata(app)
 
@@ -500,6 +502,8 @@ def _finish_force(app, source: Source, *, auto: bool) -> int:
                 app.latest730,
                 include=app.config.include_patterns,
                 exclude=app.config.exclude_patterns,
+                skip=app.config.skip_files,
+                drop=app.config.delete_files,
                 expected_digest=source.fp.digest,
                 schema=app.base_schema(),
                 volatile_keys=app.config.volatile_keys,
@@ -634,6 +638,8 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
             app.latest730,
             include=app.config.include_patterns,
             exclude=app.config.exclude_patterns,
+            skip=app.config.skip_files,
+            drop=app.config.delete_files,
             expected_digest=selected.fp.digest,
             schema=app.base_schema(),
             volatile_keys=app.config.volatile_keys,
@@ -666,7 +672,7 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
     if auto:
         ui.info("非交互模式：只更新基准，不自动同步；需要时再运行一次 sync。")
         return 0
-    if ui.confirm("是否立即同步到所有账号？", default=True):
+    if ui.confirm("是否立即同步到所有账号？", default=app.config.confirm_extract_sync):
         return run_sync(app)
     return 0
 
@@ -782,6 +788,8 @@ def run_rollback(app, entry: archive.ArchiveEntry | None = None, *, auto: bool =
             include=app.config.include_patterns,
             exclude=app.config.exclude_patterns,
             marker_template=app.config.marker_template,
+            skip=app.config.skip_files,
+            drop=app.config.delete_files,
             schema=app.base_schema(),
             volatile_keys=app.config.volatile_keys,
         )

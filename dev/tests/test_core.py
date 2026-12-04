@@ -104,6 +104,26 @@ class FingerprintTest(unittest.TestCase):
             # 即使规则一个都没匹配上、回退到全目录，标记 txt 也不参与
             self.assertEqual(fingerprint.compute(root, ["nothing/**.cfg"], []).file_count, 1)
 
+    def test_exclude_only_fingerprint(self) -> None:
+        """只写排除规则：新出现的设置文件会自动参与，被排除的文件不影响指纹。"""
+        with temp_dir() as root:
+            convars = root / "local/cfg/cs2_user_convars_0_slot0.vcfg"
+            write(convars, '"config"\n{\n\t"convars"\n\t{\n\t\t"sensitivity"\t\t"1.52"\n\t}\n}\n')
+            write(root / "remote/voice_ban.dt", "users=null")
+            write(root / "local/socache.dt", "x")
+            exclude = ["**/voice_ban.dt", "**/socache.dt"]
+            first = fingerprint.compute(root, [], exclude)
+            self.assertEqual(first.file_count, 1)
+            write(root / "remote/voice_ban.dt", "users=changed")
+            write(root / "local/socache.dt", "y")
+            self.assertEqual(first.digest, fingerprint.compute(root, [], exclude).digest)
+            # 游戏以后新增一个没见过名字的设置文件：不需要改规则也会参与比较
+            write(
+                root / "local/cfg/cs2_user_convars_1_slot0.vcfg",
+                '"config"\n{\n\t"convars"\n\t{\n\t\t"sensitivity"\t\t"2.00"\n\t}\n}\n',
+            )
+            self.assertNotEqual(first.digest, fingerprint.compute(root, [], exclude).digest)
+
 
 class VoteTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -494,9 +514,10 @@ class ConfigTest(unittest.TestCase):
                 encoding="utf-8",
             )
             cfg = config.Config.load(root)
-            self.assertEqual(cfg.data["version"], 3)
-            self.assertIn("remote/cfg/cs2_loadout_favorites.txt", cfg.include_patterns)
-            self.assertNotIn("remote/cfg/cs2_*.txt", cfg.include_patterns)
+            self.assertEqual(cfg.data["version"], 7)
+            # v5：指纹不再写包含规则，改为扫描全部文件 + 排除清单
+            self.assertEqual(cfg.include_patterns, [])
+            self.assertIn("**/gamestate_integration_*.cfg", cfg.exclude_patterns)
             self.assertIn("name", cfg.volatile_keys)
 
     def test_v2_config_keeps_custom_rules(self) -> None:
@@ -546,6 +567,136 @@ class ConfigTest(unittest.TestCase):
             cfg = config.Config.load(root)
             self.assertEqual(cfg.latest_dir, root.resolve() / "设置数据" / "最新设置")
             self.assertTrue(cfg.always_overwrite)
+            self.assertEqual(cfg.include_patterns, [])
+            self.assertEqual(cfg.skip_files, ["**/workshop_saves/**"])
+            self.assertEqual(cfg.delete_files, ["**/voice_ban.dt"])
+            self.assertTrue(cfg.show_persona)
+            self.assertTrue(cfg.show_account_name)
+            self.assertFalse(cfg.show_steam_id)
+            self.assertTrue(cfg.confirm_sync)
+            self.assertTrue(cfg.confirm_extract_sync)
+            self.assertTrue(cfg.open_userdata_after_sync)
+
+    def test_v6_config_gets_confirm_defaults(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps({"version": 6, "sync": {"confirm_sync": False}}),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertFalse(cfg.confirm_sync)
+            self.assertTrue(cfg.confirm_extract_sync)
+            self.assertTrue(cfg.open_userdata_after_sync)
+
+    def test_v5_config_gets_display_flags(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps({"version": 5, "display": {"show_steam_id": True}}),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertTrue(cfg.show_steam_id)
+            self.assertTrue(cfg.show_persona)
+            self.assertTrue(cfg.show_account_name)
+
+    def test_v3_config_gets_skip_and_delete_files(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps({"version": 3, "sync": {"always_overwrite": False}}),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertIn("**/workshop_saves/**", cfg.skip_files)
+            self.assertIn("**/voice_ban.dt", cfg.delete_files)
+            self.assertFalse(cfg.always_overwrite)
+
+    def test_v3_custom_skip_files_kept(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps({"version": 3, "sync": {"skip_files": ["**/我的笔记.txt"]}}),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertEqual(cfg.skip_files, ["**/我的笔记.txt"])
+            self.assertEqual(cfg.delete_files, ["**/voice_ban.dt"])
+
+    def test_v4_migrates_to_exclude_only(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps(
+                    {
+                        "version": 4,
+                        "fingerprint": {
+                            "include": list(config.LEGACY_INCLUDE),
+                            "exclude": list(config.LEGACY_EXCLUDE),
+                        },
+                        "sync": {"skip_files": ["**/voice_ban.dt"]},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertEqual(cfg.include_patterns, [])
+            self.assertIn("**/cs2_preferred_items.txt", cfg.exclude_patterns)
+            self.assertIn("**/cache/**", cfg.exclude_patterns)
+            self.assertEqual(cfg.skip_files, ["**/workshop_saves/**"])
+            self.assertEqual(cfg.delete_files, ["**/voice_ban.dt"])
+
+
+class SteamUserTest(unittest.TestCase):
+    """userdata 账号 ID ↔ SteamID64 / 昵称（本地 loginusers.vdf）。"""
+
+    def test_steam_id_conversion(self) -> None:
+        from cs2sync import steamuser
+
+        self.assertEqual(steamuser.to_steam_id64("1037580669"), 76561198997846397)
+        self.assertEqual(steamuser.from_steam_id64(76561198997846397), 1037580669)
+        self.assertIsNone(steamuser.to_steam_id64("anonymous"))
+        self.assertIsNone(steamuser.from_steam_id64("123"))
+
+    def test_describe(self) -> None:
+        from cs2sync import steamuser
+
+        users = {
+            "76561198997846397": {
+                "personaname": "hum?",
+                "accountname": "0zhangshuaibi0",
+            }
+        }
+        self.assertEqual(
+            steamuser.describe("1037580669", users=users),
+            "1037580669 hum?（0zhangshuaibi0）",
+        )
+        self.assertEqual(
+            steamuser.describe("1037580669", persona=False, users=users),
+            "1037580669（0zhangshuaibi0）",
+        )
+        self.assertEqual(
+            steamuser.describe(
+                "1037580669", account_name=False, steam_id=True, users=users
+            ),
+            "1037580669 hum? [SteamID 76561198997846397]",
+        )
+        self.assertEqual(steamuser.describe("999", users=users), "999")
+
+    def test_load_login_users(self) -> None:
+        from cs2sync import steamuser
+
+        with temp_dir() as root:
+            vdf = root / "config" / "loginusers.vdf"
+            write(
+                vdf,
+                '"users"\n{\n'
+                '\t"76561198997846397"\n\t{\n'
+                '\t\t"AccountName"\t\t"0zhangshuaibi0"\n'
+                '\t\t"PersonaName"\t\t"hum?"\n'
+                '\t\t"MostRecent"\t\t"1"\n'
+                "\t}\n}\n",
+            )
+            with mock.patch.object(steamuser.paths, "_registry_steam_paths", return_value=[root]):
+                users = steamuser.load_login_users()
+            self.assertEqual(users["76561198997846397"]["personaname"], "hum?")
+            self.assertEqual(users["76561198997846397"]["accountname"], "0zhangshuaibi0")
 
 
 class UtilTest(unittest.TestCase):
@@ -669,6 +820,55 @@ class ReadOnlyTest(unittest.TestCase):
             self.assertTrue(os.access(path, os.W_OK))
 
 
+class SkipFilesTest(unittest.TestCase):
+    """同步跳过的文件：不覆盖、不删除账号里已有的那一份。"""
+
+    def test_replace_tree_keeps_skipped_files(self) -> None:
+        with temp_dir() as root:
+            src = root / "src"
+            dst = root / "dst"
+            write(src / "local/cfg/cs2_video.txt", "new")
+            write(src / "remote/voice_ban.dt", "from-source")
+            write(dst / "local/cfg/cs2_video.txt", "old")
+            write(dst / "remote/voice_ban.dt", "keep-me")
+            write(dst / "old-only.txt", "gone")
+            fsutil.replace_tree(src, dst, skip=["**/voice_ban.dt"])
+            self.assertEqual((dst / "local/cfg/cs2_video.txt").read_text(encoding="utf-8"), "new")
+            self.assertEqual((dst / "remote/voice_ban.dt").read_text(encoding="utf-8"), "keep-me")
+            self.assertFalse((dst / "old-only.txt").exists())
+
+    def test_replace_tree_without_skip_copies_everything(self) -> None:
+        with temp_dir() as root:
+            src = root / "src"
+            dst = root / "dst"
+            write(src / "remote/voice_ban.dt", "from-source")
+            write(dst / "remote/voice_ban.dt", "keep-me")
+            fsutil.replace_tree(src, dst)
+            self.assertEqual((dst / "remote/voice_ban.dt").read_text(encoding="utf-8"), "from-source")
+
+    def test_replace_tree_drops_files(self) -> None:
+        with temp_dir() as root:
+            src = root / "src"
+            dst = root / "dst"
+            write(src / "local/cfg/cs2_video.txt", "new")
+            write(dst / "local/cfg/cs2_video.txt", "old")
+            write(dst / "remote/voice_ban.dt", "delete-me")
+            fsutil.replace_tree(src, dst, drop=["**/voice_ban.dt"])
+            self.assertEqual((dst / "local/cfg/cs2_video.txt").read_text(encoding="utf-8"), "new")
+            self.assertFalse((dst / "remote/voice_ban.dt").exists())
+
+    def test_replace_tree_drop_wins_over_skip(self) -> None:
+        with temp_dir() as root:
+            src = root / "src"
+            dst = root / "dst"
+            write(src / "local/cfg/cs2_video.txt", "new")
+            write(dst / "remote/voice_ban.dt", "keep?")
+            fsutil.replace_tree(
+                src, dst, skip=["**/voice_ban.dt"], drop=["**/voice_ban.dt"]
+            )
+            self.assertFalse((dst / "remote/voice_ban.dt").exists())
+
+
 class ManifestTest(unittest.TestCase):
     def test_roundtrip(self) -> None:
         from cs2sync import manifest as manifest_mod
@@ -701,7 +901,14 @@ class OpenerTest(unittest.TestCase):
     def _app(userdata: Path):
         from types import SimpleNamespace
 
-        return SimpleNamespace(config=SimpleNamespace(userdata=userdata))
+        return SimpleNamespace(
+            config=SimpleNamespace(
+                userdata=userdata,
+                show_persona=True,
+                show_account_name=True,
+                show_steam_id=False,
+            )
+        )
 
     def test_open_folder_missing_path(self) -> None:
         with temp_dir() as root:
@@ -738,7 +945,34 @@ class OpenerTest(unittest.TestCase):
                  mock.patch.object(opener.ui, "input_exhausted", return_value=False), \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(opener.open_userdata(app, ask=True), 0)
-            self.assertEqual(calls, [userdata, userdata / "111/730"])
+            # 菜单里输入编号时直接打开该账号的 730，不再先打开 userdata
+            self.assertEqual(calls, [userdata / "111/730"])
+
+    def test_open_userdata_ask_zero_opens_root(self) -> None:
+        with temp_dir() as root:
+            userdata = root / "userdata"
+            (userdata / "111/730").mkdir(parents=True)
+            calls: list[Path] = []
+            app = self._app(userdata)
+            with mock.patch.object(opener, "open_folder", side_effect=lambda p: calls.append(p) or True), \
+                 mock.patch.object(opener.ui, "ask", return_value="0"), \
+                 mock.patch.object(opener.ui, "input_exhausted", return_value=False), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(opener.open_userdata(app, ask=True), 0)
+            self.assertEqual(calls, [userdata])
+
+    def test_open_userdata_ask_empty_cancels(self) -> None:
+        with temp_dir() as root:
+            userdata = root / "userdata"
+            (userdata / "111/730").mkdir(parents=True)
+            calls: list[Path] = []
+            app = self._app(userdata)
+            with mock.patch.object(opener, "open_folder", side_effect=lambda p: calls.append(p) or True), \
+                 mock.patch.object(opener.ui, "ask", return_value=""), \
+                 mock.patch.object(opener.ui, "input_exhausted", return_value=False), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(opener.open_userdata(app, ask=True), 0)
+            self.assertEqual(calls, [])
 
     def test_open_userdata_without_configured_path(self) -> None:
         from types import SimpleNamespace
