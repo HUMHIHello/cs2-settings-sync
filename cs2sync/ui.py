@@ -42,6 +42,130 @@ def setup(*, color: bool = True, pause: bool = True, log_path: Path | None = Non
         _state["log"] = log_path
 
 
+def resize_console(cols: int, rows: int, *, font_size: int = 0, font: str = "") -> bool:
+    """把当前 CMD 控制台窗口调整为 cols x rows 个字符（可同时设置字号/字体，启动时调用一次）。
+
+    只在传统 Windows 控制台（conhost）有效；Windows Terminal、管道输出、
+    非 Windows 系统会安静跳过并返回 False。字体设置失败时仍会调整窗口大小。
+    """
+    if os.name != "nt" or not sys.stdout.isatty():
+        return False
+    if os.environ.get("WT_SESSION"):
+        return False
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32.GetStdHandle.argtypes = [ctypes.c_int]
+        kernel32.GetStdHandle.restype = ctypes.c_void_p
+        kernel32.GetConsoleWindow.restype = ctypes.c_void_p
+        handle = kernel32.GetStdHandle(-11)
+        if not handle or handle == ctypes.c_void_p(-1).value:
+            return False
+        if not kernel32.GetConsoleWindow():
+            return False
+
+        class COORD(ctypes.Structure):
+            _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+
+        class SMALL_RECT(ctypes.Structure):
+            _fields_ = [
+                ("Left", ctypes.c_short),
+                ("Top", ctypes.c_short),
+                ("Right", ctypes.c_short),
+                ("Bottom", ctypes.c_short),
+            ]
+
+        class CONSOLE_SCREEN_BUFFER_INFO(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", COORD),
+                ("dwCursorPosition", COORD),
+                ("wAttributes", ctypes.c_ushort),
+                ("srWindow", SMALL_RECT),
+                ("dwMaximumWindowSize", COORD),
+            ]
+
+        kernel32.GetConsoleScreenBufferInfo.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(CONSOLE_SCREEN_BUFFER_INFO),
+        ]
+        kernel32.GetConsoleScreenBufferInfo.restype = ctypes.c_bool
+        kernel32.SetConsoleScreenBufferSize.argtypes = [ctypes.c_void_p, COORD]
+        kernel32.SetConsoleScreenBufferSize.restype = ctypes.c_bool
+        kernel32.SetConsoleWindowInfo.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_bool,
+            ctypes.POINTER(SMALL_RECT),
+        ]
+        kernel32.SetConsoleWindowInfo.restype = ctypes.c_bool
+
+        # 先设置字体（字号 / 字体名），再按新字体的最大可容纳窗口重新计算尺寸
+        if font_size or font:
+            try:
+                set_font = getattr(kernel32, "SetCurrentConsoleFontEx", None)
+                if set_font is not None:
+
+                    class CONSOLE_FONT_INFOEX(ctypes.Structure):
+                        _fields_ = [
+                            ("cbSize", ctypes.c_ulong),
+                            ("nFont", ctypes.c_ulong),
+                            ("dwFontSize", COORD),
+                            ("FontFamily", ctypes.c_uint),
+                            ("FontWeight", ctypes.c_uint),
+                            ("FaceName", ctypes.c_wchar * 32),
+                        ]
+
+                    set_font.argtypes = [
+                        ctypes.c_void_p,
+                        ctypes.c_bool,
+                        ctypes.POINTER(CONSOLE_FONT_INFOEX),
+                    ]
+                    set_font.restype = ctypes.c_bool
+                    candidates: list[str] = []
+                    if font:
+                        candidates.append(font)
+                    for name in ("SimHei", "黑体"):
+                        if name not in candidates:
+                            candidates.append(name)
+                    size = max(8, int(font_size or 24))
+                    for name in candidates:
+                        font_info = CONSOLE_FONT_INFOEX()
+                        font_info.cbSize = ctypes.sizeof(CONSOLE_FONT_INFOEX)
+                        font_info.nFont = 0
+                        font_info.dwFontSize = COORD(0, size)
+                        font_info.FontFamily = 0x36  # FF_MODERN | TMPF_TRUETYPE
+                        font_info.FontWeight = 400
+                        font_info.FaceName = name
+                        if set_font(handle, False, ctypes.byref(font_info)):
+                            break
+            except Exception:  # noqa: BLE001 - 字体设置失败继续调整窗口
+                pass
+
+        info = CONSOLE_SCREEN_BUFFER_INFO()
+        if not kernel32.GetConsoleScreenBufferInfo(handle, ctypes.byref(info)):
+            return False
+        max_cols = max(20, int(info.dwMaximumWindowSize.X))
+        max_rows = max(5, int(info.dwMaximumWindowSize.Y))
+        cols = max(20, min(int(cols), max_cols))
+        rows = max(5, min(int(rows), max_rows))
+        window_cols = info.srWindow.Right - info.srWindow.Left + 1
+        window_rows = info.srWindow.Bottom - info.srWindow.Top + 1
+        # 先把缓冲区调到至少和当前窗口、目标一样大
+        if not kernel32.SetConsoleScreenBufferSize(
+            handle, COORD(max(cols, window_cols), max(rows, window_rows))
+        ):
+            return False
+        # 再把窗口设到目标大小
+        rect = SMALL_RECT(0, 0, cols - 1, rows - 1)
+        if not kernel32.SetConsoleWindowInfo(handle, True, ctypes.byref(rect)):
+            return False
+        # 最后把缓冲区收成和窗口一样大（不留滚动条，输出自动滚屏）
+        kernel32.SetConsoleScreenBufferSize(handle, COORD(cols, rows))
+        return True
+    except Exception:  # noqa: BLE001 - 设置窗口失败不影响正常使用
+        return False
+
+
 def _supports_color() -> bool:
     if os.environ.get("NO_COLOR") is not None:
         return False

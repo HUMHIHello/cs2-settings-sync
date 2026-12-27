@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from . import __version__, AI_AUTHOR, APP_NAME, APP_NAME_EN, archive, opener, paths, report, reset, ui, util
@@ -340,6 +341,9 @@ def _display_settings_menu(app) -> None:
         options = [
             "账号显示设置…（游戏名称 / 账号名称 / Steam64ID）",
             f"默认说明（提取/维护时用）：{app.config.marker_note or '（空）'}",
+            f"窗口大小（启动时调整）：{app.config.window_cols} x {app.config.window_rows}，"
+            f"{_font_display(app.config.window_font)} {app.config.window_font_size}"
+            + ("" if app.config.window_enabled else "（已关闭）"),
         ]
         index = ui.choose("请选择要修改的项目", options, default=0, zero_returns=True)
         if index < 0:
@@ -351,6 +355,48 @@ def _display_settings_menu(app) -> None:
             app.config.marker_note = note
             app.save_config()
             ui.ok("已保存")
+        elif index == 2:
+            _change_window_size(app)
+
+
+def _font_display(font: str) -> str:
+    """把配置里的字体名显示成好读的名字。"""
+    text = str(font or "").strip()
+    return "黑体" if text.lower() == "simhei" else (text or "黑体")
+
+
+def _change_window_size(app) -> None:
+    """设置启动时把 CMD 窗口调整到的列数 x 行数（或关闭）。"""
+    ui.blank()
+    current = (
+        f"{app.config.window_cols} x {app.config.window_rows}，"
+        f"{_font_display(app.config.window_font)} {app.config.window_font_size}"
+        + ("" if app.config.window_enabled else "（已关闭）")
+    )
+    ui.detail("当前", current)
+    ui.say("")
+    ui.say("  只在传统 CMD 窗口（conhost）有效；Windows Terminal 的窗口大小由终端自己管理。")
+    ui.say("  输入 列x行（例如 120x30），输入 off 关闭启动时调整，回车保持不变。")
+    ui.say("  字体和字号在 config.json 的 window.font / window.font_size 里改（默认 SimHei 24）。")
+    raw = ui.ask("新的窗口大小", "").strip()
+    if not raw:
+        return
+    if raw.lower() in ("off", "关", "0"):
+        app.config.data["window"]["enabled"] = False
+        app.save_config()
+        ui.ok("已关闭启动时调整窗口大小")
+        return
+    match = re.match(r"^\s*(\d+)\s*[xX×*]\s*(\d+)\s*$", raw)
+    if not match:
+        ui.warn("格式应为 列x行，例如 120x30")
+        return
+    cols = max(60, min(int(match.group(1)), 300))
+    rows = max(15, min(int(match.group(2)), 120))
+    app.config.data["window"]["enabled"] = True
+    app.config.data["window"]["cols"] = cols
+    app.config.data["window"]["rows"] = rows
+    app.save_config()
+    ui.ok(f"窗口大小已设为 {cols} x {rows}（下次启动生效）")
 
 
 def _advanced_settings_menu(app) -> None:

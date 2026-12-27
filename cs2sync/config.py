@@ -86,7 +86,7 @@ DEFAULT_DELETE_FILES = [
     "**/voice_ban.dt",
 ]
 
-CONFIG_VERSION = 7
+CONFIG_VERSION = 9
 
 #: v2 及以前使用的标记文件名模板（日期没有方括号），升级时替换成新默认值
 LEGACY_MARKER_TEMPLATE = "{date}最后一次变更730({note}).txt"
@@ -120,6 +120,13 @@ DEFAULTS: dict[str, Any] = {
         "show_account_name": True,
         "show_steam_id": False,
     },
+    "window": {
+        "enabled": True,
+        "cols": 120,
+        "rows": 30,
+        "font_size": 24,
+        "font": "SimHei",
+    },
     "marker": {
         "filename_template": "[{date}]最后一次变更730({note}).txt",
         "note": "灵敏度应为1.52 0.62",
@@ -141,7 +148,9 @@ def _migrate(data: dict[str, Any]) -> dict[str, Any]:
     - v4 → v5：指纹改成“只写排除清单”，同步清单拆成
       「保留」（workshop_saves）和「重置」（voice_ban.dt）；
     - v5 → v6：新增账号信息显示开关（游戏名称/账号名称默认开，Steam64ID 默认关）；
-    - v6 → v7：新增几个同步确认项的默认答案（同步前确认、提取后立即同步、同步后打开 userdata）。
+    - v6 → v7：新增几个同步确认项的默认答案（同步前确认、提取后立即同步、同步后打开 userdata）；
+    - v7 → v8：新增「启动时调整 CMD 窗口大小」设置（默认 120 x 36）；
+    - v8 → v9：窗口默认改为 120 x 30、黑体 24 号（新增 window.font_size / window.font）。
     """
     version = int(data.get("version") or 1)
     if version >= CONFIG_VERSION:
@@ -181,6 +190,18 @@ def _migrate(data: dict[str, Any]) -> dict[str, Any]:
         sync_cfg = data.setdefault("sync", {})
         for key in ("confirm_sync", "confirm_extract_sync", "open_userdata_after_sync"):
             sync_cfg.setdefault(key, DEFAULTS["sync"][key])
+    if version < 8:
+        window_cfg = data.setdefault("window", {})
+        for key, value in DEFAULTS["window"].items():
+            window_cfg.setdefault(key, value)
+    if version < 9:
+        window_cfg = data.setdefault("window", {})
+        if window_cfg.get("rows") in (None, 36):
+            window_cfg["rows"] = 30
+        window_cfg.setdefault("enabled", True)
+        window_cfg.setdefault("cols", 120)
+        window_cfg.setdefault("font_size", 24)
+        window_cfg.setdefault("font", "SimHei")
     data["version"] = CONFIG_VERSION
     return data
 
@@ -363,6 +384,36 @@ class Config:
     def open_userdata_after_sync(self) -> bool:
         """同步后“是否打开 userdata？”的默认答案。"""
         return bool(self.data["sync"].get("open_userdata_after_sync", True))
+
+    @property
+    def window_enabled(self) -> bool:
+        """启动时是否把 CMD 控制台窗口调整为固定大小。"""
+        return bool(self.data.get("window", {}).get("enabled", True))
+
+    @property
+    def window_cols(self) -> int:
+        try:
+            return int(self.data.get("window", {}).get("cols", 120))
+        except (TypeError, ValueError):
+            return 120
+
+    @property
+    def window_rows(self) -> int:
+        try:
+            return int(self.data.get("window", {}).get("rows", 30))
+        except (TypeError, ValueError):
+            return 30
+
+    @property
+    def window_font_size(self) -> int:
+        try:
+            return int(self.data.get("window", {}).get("font_size", 24))
+        except (TypeError, ValueError):
+            return 24
+
+    @property
+    def window_font(self) -> str:
+        return str(self.data.get("window", {}).get("font") or "SimHei")
 
     @property
     def include_patterns(self) -> list[str]:

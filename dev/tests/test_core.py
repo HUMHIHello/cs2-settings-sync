@@ -514,7 +514,7 @@ class ConfigTest(unittest.TestCase):
                 encoding="utf-8",
             )
             cfg = config.Config.load(root)
-            self.assertEqual(cfg.data["version"], 7)
+            self.assertEqual(cfg.data["version"], 9)
             # v5：指纹不再写包含规则，改为扫描全部文件 + 排除清单
             self.assertEqual(cfg.include_patterns, [])
             self.assertIn("**/gamestate_integration_*.cfg", cfg.exclude_patterns)
@@ -576,6 +576,29 @@ class ConfigTest(unittest.TestCase):
             self.assertTrue(cfg.confirm_sync)
             self.assertTrue(cfg.confirm_extract_sync)
             self.assertTrue(cfg.open_userdata_after_sync)
+            self.assertTrue(cfg.window_enabled)
+            self.assertEqual((cfg.window_cols, cfg.window_rows), (120, 30))
+            self.assertEqual((cfg.window_font, cfg.window_font_size), ("SimHei", 24))
+
+    def test_v8_config_migrates_window_font_defaults(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps({"version": 8, "window": {"enabled": True, "cols": 120, "rows": 36}}),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertEqual((cfg.window_cols, cfg.window_rows), (120, 30))
+            self.assertEqual((cfg.window_font, cfg.window_font_size), ("SimHei", 24))
+
+    def test_v7_config_gets_window_defaults(self) -> None:
+        with temp_dir() as root:
+            (root / "config.json").write_text(
+                json.dumps({"version": 7, "window": {"enabled": False}}),
+                encoding="utf-8",
+            )
+            cfg = config.Config.load(root)
+            self.assertFalse(cfg.window_enabled)
+            self.assertEqual((cfg.window_cols, cfg.window_rows), (120, 30))
 
     def test_v6_config_gets_confirm_defaults(self) -> None:
         with temp_dir() as root:
@@ -795,6 +818,13 @@ class AccountLabelTest(unittest.TestCase):
         text = buffer.getvalue()
         self.assertIn("归档覆盖", text)
         self.assertIn("覆盖前先把这份旧设置归档", text)
+
+
+class ResizeConsoleTest(unittest.TestCase):
+    def test_resize_console_returns_bool(self) -> None:
+        from cs2sync import ui
+
+        self.assertIsInstance(ui.resize_console(120, 30, font_size=24, font="SimHei"), bool)
 
 
 class ChooseTest(unittest.TestCase):

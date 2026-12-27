@@ -319,6 +319,9 @@ remote/cs2_user_keys.vcfg
 | `display.show_persona` | `true` | 账号列表是否显示游戏名称（PersonaName，可改；来自 `loginusers.vdf`，离线） |
 | `display.show_account_name` | `true` | 账号列表是否显示账号名称（AccountName，唯一的登录名） |
 | `display.show_steam_id` | `false` | 账号列表是否显示 Steam64ID（很长） |
+| `window.enabled` | `true` | 启动时是否调整传统 CMD 窗口大小（conhost；Windows Terminal 不适用） |
+| `window.cols` / `window.rows` | `120` / `30` | 目标窗口的字符列数 / 行数（会被屏幕能容纳的最大值限制） |
+| `window.font` / `window.font_size` | `SimHei` / `24` | 控制台字体（黑体）和字号 |
 | `sync.confirm_sync` | `true` | 同步前“确认开始同步？”的默认答案 |
 | `sync.confirm_extract_sync` | `true` | 提取后“是否立即同步？”的默认答案 |
 | `sync.open_userdata_after_sync` | `true` | 同步后“是否打开 userdata？”的默认答案（默认 Y） |
@@ -330,12 +333,13 @@ remote/cs2_user_keys.vcfg
 `manifest.json` 记录基准的设置项指纹、来源账号、日期、说明和提取时间。
 它缺失或与实际内容不符时，工具不会静默同步，而是先问你。
 
-> 旧版本的 `config.json`（`version: 1` ~ `6`）会在首次运行时自动升级到 `version: 7`：
+> 旧版本的 `config.json`（`version: 1` ~ `8`）会在首次运行时自动升级到 `version: 9`：
 > `version: 1` 换成“只比设置项”的新规则，`version: 2` 把默认的标记文件名模板换成带 `[日期]` 的版本
 > （自定义过的模板不会被改），`version: 3` 增加「同步时跳过的文件」清单，
 > `version: 4` 把指纹改成“只写排除规则”，并把同步清单拆成「保留」（`workshop_saves`）和
 > 「重置」（`voice_ban.dt`），`version: 5` 增加账号信息显示开关，
-> `version: 6` 增加同步确认项的默认答案（同步前确认 / 提取后同步 / 同步后打开 userdata）。
+> `version: 6` 增加同步确认项的默认答案（同步前确认 / 提取后同步 / 同步后打开 userdata），
+> `version: 7` 增加「启动时调整 CMD 窗口大小」，`version: 8` 默认改为 120 x 30、黑体 24 号。
 >
 > 因为指纹规则从“白名单”改成“只写排除”，升级后第一次同步会提示“内容与基准记录不一致”，
 > 确认一次（选“确认为新基准”）即可，之后各账号指纹会保持一致。
@@ -410,6 +414,12 @@ Steam64ID 默认不显示，在 `7 设置 → 显示与说明 → 账号显示�
 **同步时提示「目录正被占用 / 拒绝访问」。**
 资源管理器打开了某个账号的 `730`（或它里面的 `local/cfg` 等子文件夹），Windows 就不允许重命名这个目录。
 把那个窗口关掉（或直接关掉资源管理器），再同步一次即可；其他账号已经正常同步完成了。
+
+**每次重新打包 exe 后 CMD 窗口大小都变了？**
+窗口大小不是工具保存的，是 Windows 控制台自己的设置（在注册表 `HKCU\Console` 里按 exe 路径记录）。
+现在程序启动时会主动把传统 CMD 窗口调整为固定大小（默认 120 x 30 字符、黑体 24 号），重新 build 也生效；
+可在 `7 设置 → 显示与说明 → 窗口大小` 里改（输入 `列x行`，或 `off` 关闭）。
+Windows Terminal 的窗口大小由终端自己管理，程序不会去改。
 
 **同步时提示 CS2 正在运行。**
 游戏运行时会持续写 730，此时覆盖可能损坏设置。请完全退出 CS2（含后台进程）再同步。

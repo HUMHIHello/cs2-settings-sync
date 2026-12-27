@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 9,
   "steam_userdata": "",
   "dirs": {
     "latest": "设置数据/最新设置",
@@ -53,6 +53,13 @@
     "show_persona": true,
     "show_account_name": true,
     "show_steam_id": false
+  },
+  "window": {
+    "enabled": true,
+    "cols": 120,
+    "rows": 30,
+    "font_size": 24,
+    "font": "SimHei"
   },
   "marker": {
     "filename_template": "[{date}]最后一次变更730({note}).txt",

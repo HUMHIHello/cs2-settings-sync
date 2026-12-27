@@ -40,6 +40,13 @@ class App:
         root = (root or paths.project_root()).resolve()
         config = Config.load(root)
         ui.setup(color=color, pause=pause, log_path=config.log_path)
+        if config.window_enabled:
+            ui.resize_console(
+                config.window_cols,
+                config.window_rows,
+                font_size=config.window_font_size,
+                font=config.window_font,
+            )
         app = cls(root, config)
         app._migrate_legacy()
         app._ensure_userdata(interactive=interactive)
