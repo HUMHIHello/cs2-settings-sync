@@ -63,15 +63,18 @@ def print_status(app) -> int:
         ui.warn("userdata 下没有任何账号目录")
         return 1
     from . import accounts as accounts_mod
+    from . import steamuser
 
     vote_result = accounts_mod.vote(accounts)
+    users = steamuser.load_login_users(app.config.userdata)
     rows = []
     for account in accounts:
+        game_name, account_name = steamuser.columns(account.account_id, app.config, users=users)
         if not account.folder730.is_dir():
-            rows.append([account.account_id, "-", "-", "无 730", "-"])
+            rows.append([account.account_id, game_name, account_name, "-", "-", "无 730", "-"])
             continue
         if not account.has_settings:
-            rows.append([account.account_id, "-", "-", "730 为空", "-"])
+            rows.append([account.account_id, game_name, account_name, "-", "-", "730 为空", "-"])
             continue
         assert account.fp is not None
         same = account.fp.digest == base_fp.digest
@@ -79,13 +82,16 @@ def print_status(app) -> int:
         rows.append(
             [
                 account.account_id,
+                game_name,
+                account_name,
                 util.date_label(account.date, "-") + ("*" if account.date_from_mtime else ""),
                 account.fp.short,
                 relation,
                 str(account.fp.key_count),
             ]
         )
-    ui.table(["账号", "标记日期", "指纹", "与基准", "设置项"], rows)
+    ui.table(["账号ID", "游戏名称", "账号名称", "标记日期", "指纹", "与基准", "设置项"], rows)
+    steamuser.print_steam64(app.config, [account.account_id for account in accounts], users=users)
     usable = [a for a in accounts if a.has_settings]
     same_count = sum(1 for a in usable if a.fp and a.fp.digest == base_fp.digest)
     if usable:
@@ -104,24 +110,6 @@ def print_status(app) -> int:
             ui.detail(
                 "旧设置多数派",
                 f"{util.date_label(winner.date, '无日期')} · 指纹 {winner.short} · {winner.count} 个账号",
-            )
-
-    if app.config.show_persona or app.config.show_account_name or app.config.show_steam_id:
-        from . import steamuser
-
-        users = steamuser.load_login_users(app.config.userdata)
-        ui.blank()
-        ui.detail("账号信息", "Steam 昵称 / 登录名（来自 loginusers.vdf，离线读取）")
-        for account in accounts:
-            ui.say(
-                "    "
-                + steamuser.describe(
-                    account.account_id,
-                    persona=app.config.show_persona,
-                    account_name=app.config.show_account_name,
-                    steam_id=app.config.show_steam_id,
-                    users=users,
-                )
             )
 
     ui.blank()
@@ -147,17 +135,22 @@ def print_status(app) -> int:
         ui.info(f"还没有归档（{app.archive_dir}）")
         return 0
     ui.detail("数量", f"{len(entries)} 份")
-    rows = [
-        [
-            entry.name,
-            util.date_label(entry.date, "-"),
-            entry.short,
-            entry.source_account or "-",
-            util.note_label(entry.note, "-"),
-        ]
-        for entry in entries[:8]
-    ]
-    ui.table(["归档目录", "日期", "指纹", "来源账号", "说明"], rows)
+    rows = []
+    for entry in entries[:8]:
+        game_name, account_name = steamuser.columns(entry.source_account, app.config, users=users)
+        rows.append(
+            [
+                entry.name,
+                util.date_label(entry.date, "-"),
+                entry.short,
+                entry.source_account or "-",
+                game_name,
+                account_name,
+                util.note_label(entry.note, "-"),
+            ]
+        )
+    ui.table(["归档目录", "日期", "指纹", "来源账号ID", "来源游戏名称", "来源账号名称", "说明"], rows)
+    steamuser.print_steam64(app.config, [entry.source_account for entry in entries[:8]], users=users)
     if len(entries) > 8:
         ui.detail("", f"……还有 {len(entries) - 8} 份，可在「归档」菜单里查看全部")
     return 0
@@ -170,19 +163,27 @@ def print_archives(app) -> int:
     if not entries:
         ui.info(f"还没有归档（{app.archive_dir}）")
         return 0
-    rows = [
-        [
-            str(index),
-            entry.name,
-            util.date_label(entry.date, "-"),
-            entry.short,
-            entry.source_account or "-",
-            str(entry.file_count),
-            util.note_label(entry.note, "-"),
-        ]
-        for index, entry in enumerate(entries, start=1)
-    ]
-    ui.table(["#", "归档目录", "日期", "指纹", "来源账号", "文件", "说明"], rows)
+    from . import steamuser
+
+    users = steamuser.load_login_users(app.config.userdata)
+    rows = []
+    for index, entry in enumerate(entries, start=1):
+        game_name, account_name = steamuser.columns(entry.source_account, app.config, users=users)
+        rows.append(
+            [
+                str(index),
+                entry.name,
+                util.date_label(entry.date, "-"),
+                entry.short,
+                entry.source_account or "-",
+                game_name,
+                account_name,
+                str(entry.file_count),
+                util.note_label(entry.note, "-"),
+            ]
+        )
+    ui.table(["#", "归档目录", "日期", "指纹", "来源账号ID", "来源游戏名称", "来源账号名称", "文件", "说明"], rows)
+    steamuser.print_steam64(app.config, [entry.source_account for entry in entries], users=users)
     ui.detail("目录", str(app.archive_dir))
     return 0
 
@@ -316,18 +317,22 @@ def print_help() -> int:
         "    gamestate_integration_*.cfg 5E 等第三方接口；cnlauncher.txt 国服标记。",
         "  【缓存/备份】可删：*.vcfg_lastclouded 云副本；*.bak 视频设置备份。",
         "  【工具标记】[日期]最后一次变更730(说明).txt",
-        "  完整逐文件说明见根目录的 730文件说明.md；保留/重置清单在「7 设置 → 同步文件处理」里改。",
+        "  完整逐文件说明见根目录的 730文件说明.md；保留/重置清单在「7 设置 → 同步设置 → 同步文件处理」里改。",
         "",
-        "账号信息（昵称 / 登录名 / SteamID）",
-        "  userdata 下的数字是 Steam 的 AccountID；SteamID64 = 76561197960265728 + AccountID。",
-        "  昵称和登录名来自 Steam 自己的 config/loginusers.vdf，离线读取；改名后要重新登录才更新。",
-        "  状态页和「打开目录」默认显示昵称、登录名；SteamID 默认关闭，可在「7 设置 → 账号显示」里打开。",
-        "  想要实时昵称才需要联网（Steam 社区/API），本地拿不到实时值。",
+        "账号信息（账号ID / 游戏名称 / 账号名称 / Steam64ID）",
+        "  账号ID 是 userdata 下的数字文件夹（Steam 的 AccountID）；Steam64ID = 76561197960265728 + 账号ID。",
+        "  游戏名称（可变）和账号名称（唯一登录名）来自 Steam 自己的 config/loginusers.vdf，离线读取；改名后要重新登录才更新。",
+        "  同步计划、状态页、提取、归档/回退、打开目录的表格都拆成 账号ID / 游戏名称 / 账号名称；",
+        "  Steam64ID 默认关闭（「7 设置 → 显示与说明 → 账号显示设置」里打开），打开后在表格下方显示对照表。",
+        "  列宽按内容自动扩展、表头居中；窗口不够宽时会提示把 CMD / PowerShell 窗口拉大。",
+        "  其他单行提示（同步过程、来源账号等）用紧凑写法：账号ID 游戏名称（账号名称）。",
+        "  想要实时游戏名称才需要联网（Steam 社区/API），本地拿不到实时值。",
         "",
         "同步之后",
         "  启动 CS2 进游戏确认设置是否生效；如果没生效，说明被云同步覆盖了，退出游戏后再同步一次即可。",
-        "  同步结束会问「是否现在打开 userdata」，默认 Y（可在「7 设置 → 同步确认」里改成 N）。",
-        "  菜单 O 会先列出账号：输入编号打开那个账号的 730，输入 0 打开 userdata 根目录，回车取消。",
+        "  同步结束会问「是否现在打开 userdata」，默认 Y（可在「7 设置 → 同步设置 → 同步确认设置」里改成 N）。",
+        "  菜单 O 会先列出账号表格（编号 / 账号ID / 游戏名称 / 账号名称 / 指纹 / 与基准 / 日期 / 说明）：",
+        "  输入编号打开那个账号的 730，输入 0 打开 userdata 根目录，回车取消。",
         "",
         "Steam 云同步提醒",
         "  云同步会在启动游戏时用云端设置覆盖本地设置，而且通常会自己重新开启。",

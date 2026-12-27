@@ -258,57 +258,116 @@ def archive_menu(app) -> None:
 
 
 def settings_menu(app) -> None:
-    """设置子菜单：改完立即保存 config.json。"""
+    """设置一级分类：进入路径 / 同步 / 显示 / 高级。"""
     while True:
         ui.blank()
         ui.section("设置")
-        ui.detail("规则用途", "保留/重置决定同步时怎么处理文件")
+        options = [
+            "路径设置…（userdata / 最新设置 / 旧版设置 / 强制替换）",
+            "同步设置…（归档 / 覆盖 / 确认默认值 / 保留重置）",
+            "显示与说明…（账号显示 / 默认说明）",
+            "高级…（重新检测 Steam 路径 / 查看 config.json）",
+        ]
+        index = ui.choose("请选择要修改的分类", options, default=0, zero_returns=True)
+        if index < 0:
+            return
+        if index == 0:
+            _path_settings_menu(app)
+        elif index == 1:
+            _sync_settings_menu(app)
+        elif index == 2:
+            _display_settings_menu(app)
+        elif index == 3:
+            _advanced_settings_menu(app)
+
+
+def _path_settings_menu(app) -> None:
+    """路径类设置。"""
+    while True:
+        ui.blank()
+        ui.section("设置：路径")
         options = [
             f"Steam userdata 路径：{app.config.userdata or '（未设置）'}",
             f"最新设置目录：{app.config.latest_dir}",
             f"旧版设置目录：{app.config.archive_dir}",
             f"强制替换目录：{app.config.force_dir}",
+        ]
+        index = ui.choose("请选择要修改的路径", options, default=0, zero_returns=True)
+        if index < 0:
+            return
+        if index == 0:
+            _change_userdata(app)
+        else:
+            field = ("latest", "archive", "force")[index - 1]
+            _change_dir(app, field)
+
+
+def _sync_settings_menu(app) -> None:
+    """同步行为类设置。"""
+    while True:
+        ui.blank()
+        ui.section("设置：同步")
+        options = [
             f"覆盖前归档：{'开' if app.config.archive_before_overwrite else '关'}",
             f"总是强制覆盖：{'开' if app.config.always_overwrite else '关'}（关=内容一致就跳过）",
-            f"默认说明（提取/维护时用）：{app.config.marker_note or '（空）'}",
-            "账号显示设置…（昵称 / 登录名 / SteamID）",
-            "同步文件处理…（保留 / 重置）",
             "同步确认设置…（默认 Y/N）",
-            "重新自动检测 Steam 路径",
-            "查看 config.json",
+            "同步文件处理…（保留 / 重置）",
         ]
         index = ui.choose("请选择要修改的项目", options, default=0, zero_returns=True)
         if index < 0:
             return
         if index == 0:
-            _change_userdata(app)
-        elif index in (1, 2, 3):
-            field = ("latest", "archive", "force")[index - 1]
-            _change_dir(app, field)
-        elif index == 4:
             app.config.data["sync"]["archive_before_overwrite"] = not app.config.archive_before_overwrite
             app.save_config()
             ui.ok(f"覆盖前归档：{'开' if app.config.archive_before_overwrite else '关'}")
-        elif index == 5:
+        elif index == 1:
             app.config.data["sync"]["always_overwrite"] = not app.config.always_overwrite
             app.save_config()
             ui.ok(f"总是强制覆盖：{'开' if app.config.always_overwrite else '关'}")
             if not app.config.always_overwrite:
                 ui.info("关闭后：内容与基准完全一致的账号会被跳过（更快，也更少动文件）。")
-        elif index == 6:
+        elif index == 2:
+            _sync_confirm_menu(app)
+        elif index == 3:
+            _sync_files_menu(app)
+
+
+def _display_settings_menu(app) -> None:
+    """显示与说明类设置。"""
+    while True:
+        ui.blank()
+        ui.section("设置：显示与说明")
+        options = [
+            "账号显示设置…（游戏名称 / 账号名称 / Steam64ID）",
+            f"默认说明（提取/维护时用）：{app.config.marker_note or '（空）'}",
+        ]
+        index = ui.choose("请选择要修改的项目", options, default=0, zero_returns=True)
+        if index < 0:
+            return
+        if index == 0:
+            _account_display_menu(app)
+        elif index == 1:
             note = ui.ask("默认说明（提取/维护时输入框的默认值，括号里的内容）", app.config.marker_note)
             app.config.marker_note = note
             app.save_config()
             ui.ok("已保存")
-        elif index == 7:
-            _account_display_menu(app)
-        elif index == 8:
-            _sync_files_menu(app)
-        elif index == 9:
-            _sync_confirm_menu(app)
-        elif index == 10:
+
+
+def _advanced_settings_menu(app) -> None:
+    """高级：重新检测路径、查看配置。"""
+    while True:
+        ui.blank()
+        ui.section("设置：高级")
+        options = [
+            "重新自动检测 Steam 路径",
+            "查看 config.json",
+        ]
+        index = ui.choose("请选择", options, default=0, zero_returns=True)
+        if index < 0:
+            return
+        if index == 0:
             _redetect_userdata(app)
-        elif index == 11:
+        elif index == 1:
             if app.config.path.exists():
                 ui.blank()
                 ui.say(app.config.path.read_text(encoding="utf-8"))
@@ -317,14 +376,14 @@ def settings_menu(app) -> None:
 
 
 def _account_display_menu(app) -> None:
-    """账号显示设置：昵称 / 登录名 / SteamID 的显示开关。"""
+    """账号显示设置：游戏名称 / 账号名称 / Steam64ID 的显示开关。"""
     while True:
         ui.blank()
         ui.section("设置：账号显示")
         options = [
-            f"昵称：{'开' if app.config.show_persona else '关'}",
-            f"登录名：{'开' if app.config.show_account_name else '关'}",
-            f"SteamID：{'开' if app.config.show_steam_id else '关'}（默认关）",
+            f"游戏名称：{'开' if app.config.show_persona else '关'}",
+            f"账号名称：{'开' if app.config.show_account_name else '关'}",
+            f"Steam64ID：{'开' if app.config.show_steam_id else '关'}（默认关）",
         ]
         index = ui.choose("请选择要切换的项目", options, default=0, zero_returns=True)
         if index < 0:
@@ -332,15 +391,15 @@ def _account_display_menu(app) -> None:
         if index == 0:
             app.config.data["display"]["show_persona"] = not app.config.show_persona
             app.save_config()
-            ui.ok(f"昵称显示：{'开' if app.config.show_persona else '关'}")
+            ui.ok(f"游戏名称显示：{'开' if app.config.show_persona else '关'}")
         elif index == 1:
             app.config.data["display"]["show_account_name"] = not app.config.show_account_name
             app.save_config()
-            ui.ok(f"登录名显示：{'开' if app.config.show_account_name else '关'}")
+            ui.ok(f"账号名称显示：{'开' if app.config.show_account_name else '关'}")
         elif index == 2:
             app.config.data["display"]["show_steam_id"] = not app.config.show_steam_id
             app.save_config()
-            ui.ok(f"SteamID 显示：{'开' if app.config.show_steam_id else '关'}")
+            ui.ok(f"Steam64ID 显示：{'开' if app.config.show_steam_id else '关'}")
         else:
             return
 

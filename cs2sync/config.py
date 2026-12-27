@@ -140,7 +140,7 @@ def _migrate(data: dict[str, Any]) -> dict[str, Any]:
     - v3 → v4：新增「同步时跳过的文件」清单（默认跳过 voice_ban.dt）；
     - v4 → v5：指纹改成“只写排除清单”，同步清单拆成
       「保留」（workshop_saves）和「重置」（voice_ban.dt）；
-    - v5 → v6：新增账号信息显示开关（昵称/登录名默认开，SteamID 默认关）；
+    - v5 → v6：新增账号信息显示开关（游戏名称/账号名称默认开，Steam64ID 默认关）；
     - v6 → v7：新增几个同步确认项的默认答案（同步前确认、提取后立即同步、同步后打开 userdata）。
     """
     version = int(data.get("version") or 1)
@@ -336,17 +336,17 @@ class Config:
 
     @property
     def show_persona(self) -> bool:
-        """账号列表里是否显示 Steam 昵称。"""
+        """账号列表里是否显示游戏名称（PersonaName）。"""
         return bool(self.data.get("display", {}).get("show_persona", True))
 
     @property
     def show_account_name(self) -> bool:
-        """账号列表里是否显示登录名（AccountName）。"""
+        """账号列表里是否显示账号名称（AccountName）。"""
         return bool(self.data.get("display", {}).get("show_account_name", True))
 
     @property
     def show_steam_id(self) -> bool:
-        """账号列表里是否显示 SteamID64。"""
+        """账号列表里是否显示 Steam64ID。"""
         return bool(self.data.get("display", {}).get("show_steam_id", False))
 
     @property

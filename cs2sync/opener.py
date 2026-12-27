@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import markers, paths, steamuser, ui
+from . import markers, paths, steamuser, ui, util
 
 
 def open_folder(path: Path) -> bool:
@@ -40,20 +40,34 @@ def account_folder(userdata: Path, account_id: str) -> Path | None:
 
 
 def _print_accounts(app, userdata: Path, accounts: list[str]) -> None:
-    """列出账号及其标记，让用户知道每个账号当前是哪一版。"""
+    """列出账号及其标记（表格）：编号 / 账号ID / 游戏名称 / 账号名称 / 指纹 / 与基准 / 日期 / 说明。"""
     users = steamuser.load_login_users(userdata)
+    base_fp = app.base_fingerprint() if hasattr(app, "base_fingerprint") else None
+    schema = app.base_schema() if hasattr(app, "base_schema") else None
+    rows = []
     for index, account_id in enumerate(accounts, start=1):
         root = userdata / account_id
-        marker = markers.best_with_legacy(root / "730", root)
-        label = steamuser.describe(
-            account_id,
-            persona=app.config.show_persona,
-            account_name=app.config.show_account_name,
-            steam_id=app.config.show_steam_id,
-            users=users,
-        )
-        ui.detail(f"{index}. {label}", marker.label if marker else "（没有标记）")
+        folder730 = root / "730"
+        marker = markers.best_with_legacy(folder730, root)
+        game_name, account_name = steamuser.columns(account_id, app.config, users=users)
+        fp = app.compute(folder730, schema=schema) if folder730.is_dir() and hasattr(app, "compute") else None
+        if fp is None or fp.is_empty:
+            fp_short, relation = "-", "-"
+        else:
+            fp_short = fp.short
+            if base_fp is None or base_fp.is_empty:
+                relation = "-"
+            else:
+                relation = "一致" if fp.digest == base_fp.digest else "不同"
+        if marker is None:
+            date_text, note_text = "-", "（没有标记）"
+        else:
+            date_text = util.date_label(marker.date, "-")
+            note_text = util.note_label(marker.note, "-")
+        rows.append([str(index), account_id, game_name, account_name, fp_short, relation, date_text, note_text])
+    ui.table(["编号", "账号ID", "游戏名称", "账号名称", "指纹", "与基准", "日期", "说明"], rows)
     ui.detail("0", "打开 userdata 根目录")
+    steamuser.print_steam64(app.config, accounts, users=users)
 
 
 def _resolve_account(raw: str, accounts: list[str]) -> str | None:

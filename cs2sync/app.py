@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import accounts as accounts_mod
-from . import archive, config as config_mod, fingerprint, manifest as manifest_mod, markers, paths, ui, util
+from . import archive, config as config_mod, fingerprint, manifest as manifest_mod, markers, paths, steamuser, ui, util
 from .accounts import Account
 from .config import Config
 from .errors import ToolError, UserAbort
@@ -368,13 +368,15 @@ class App:
             ui.info(f"正在扫描账号：{userdata}")
         accounts: list[Account] = []
 
+        label = steamuser.labeler(self.config, userdata=self.config.userdata) if verbose else (lambda account_id: account_id)
+
         def _progress(account: Account) -> None:
             if not verbose:
                 return
             if account.has_settings:
-                ui.detail(f"账号 {account.account_id}", f"指纹 {account.short} · 日期 {util.date_label(account.date, '无')}")
+                ui.detail(f"账号 {label(account.account_id)}", f"指纹 {account.short} · 日期 {util.date_label(account.date, '无')}")
             else:
-                ui.detail(f"账号 {account.account_id}", account.error or "跳过")
+                ui.detail(f"账号 {label(account.account_id)}", account.error or "跳过")
 
         accounts = accounts_mod.scan(
             userdata,

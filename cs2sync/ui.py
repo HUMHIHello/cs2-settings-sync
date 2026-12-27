@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -169,13 +170,24 @@ def table(
             if idx < len(row):
                 widths[idx] = max(widths[idx], util.display_width(row[idx]))
 
-    header_line = "  ".join(util.pad(h, widths[i]) for i, h in enumerate(headers))
+    header_line = "  ".join(util.pad(h, widths[i], "center") for i, h in enumerate(headers))
     print(paint(header_line, "cyan"))
     print(paint("  ".join("─" * w for w in widths), "dim"))
     for row in data:
         cells = [util.pad(row[i] if i < len(row) else "", widths[i], align_list[i]) for i in range(cols)]
         print("  ".join(cells))
     print(flush=True)
+    total = sum(widths) + 2 * (cols - 1)
+    if sys.stdout.isatty():
+        try:
+            window = shutil.get_terminal_size().columns
+        except OSError:
+            window = 0
+        if window and total > window:
+            warn(
+                f"当前窗口 {window} 列，这个表格需要 {total} 列：标题可能显示不全或错位，"
+                "把 CMD / PowerShell 窗口拉大（或最大化）即可。"
+            )
 
 
 # --------------------------------------------------------------------------

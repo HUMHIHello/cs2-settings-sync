@@ -10,9 +10,25 @@ import os
 import secrets
 import shutil
 import stat
+import time
 from pathlib import Path
 
 from . import fingerprint
+
+
+def _rename_with_retry(src: Path, dst: Path, *, attempts: int = 3, delay: float = 0.2) -> None:
+    """重命名；被资源管理器/杀软短暂占用时重试几次。"""
+    last: OSError | None = None
+    for index in range(attempts):
+        try:
+            src.rename(dst)
+            return
+        except OSError as exc:
+            last = exc
+            if index + 1 < attempts:
+                time.sleep(delay)
+    if last is not None:
+        raise last
 
 
 def ensure_dir(path: Path) -> Path:
@@ -208,7 +224,16 @@ def replace_tree(
         if dst.exists():
             if backup.exists():
                 safe_rmtree(backup)
-            dst.rename(backup)
+            try:
+                _rename_with_retry(dst, backup)
+            except OSError as exc:
+                raise OSError(
+                    "无法替换账号的 730：目录正被占用。\n"
+                    f"  {dst}\n"
+                    "常见原因：资源管理器打开了这个账号的 730，或它里面的 local/cfg 等子文件夹。\n"
+                    "请关闭所有 userdata/730 窗口（或直接关掉资源管理器窗口）后再同步。\n"
+                    f"（系统错误：{exc}）"
+                ) from exc
             moved_old = True
         try:
             temp.rename(dst)

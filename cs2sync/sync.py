@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import accounts as accounts_mod
-from . import archive, fingerprint, fsutil, markers, opener, ui, util
+from . import archive, fingerprint, fsutil, markers, opener, steamuser, ui, util
 from .accounts import Account, VoteGroup
 from .errors import ToolError, UserAbort
 from .fingerprint import Fingerprint
@@ -128,6 +128,7 @@ def plan_archives(
     """
     if not app.config.archive_before_overwrite or not diff_accounts:
         return []
+    label = steamuser.labeler(app.config, userdata=app.config.userdata)
     diff_ids = {account.account_id for account in diff_accounts}
     groups = [
         group for group in vote_result.groups if any(a.account_id in diff_ids for a in group.accounts)
@@ -144,7 +145,7 @@ def plan_archives(
             ui.blank()
             ui.warn("有账号的旧设置与多数派不同，疑似被云同步覆盖过：")
             for group in outliers:
-                ids = "、".join(a.account_id for a in group.accounts)
+                ids = "、".join(label(a.account_id) for a in group.accounts)
                 ui.detail(f"{util.date_label(group.date, '无日期')}", f"指纹 {group.short} · {group.count} 个账号（{ids}）")
             if auto:
                 ui.info("演练/非交互模式：只归档多数派版本，少数派不归档（仍会被覆盖）")
@@ -156,7 +157,7 @@ def plan_archives(
     ui.blank()
     ui.warn("多个旧版本的账号数量相同，无法自动判断哪一份是“干净”的。")
     for index, group in enumerate(groups, start=1):
-        ids = "、".join(a.account_id for a in group.accounts)
+        ids = "、".join(label(a.account_id) for a in group.accounts)
         ui.detail(f"{index}. {util.date_label(group.date, '无日期')}", f"指纹 {group.short} · {group.count} 个账号（{ids}）")
 
     if auto:
@@ -199,7 +200,13 @@ def print_plan(
     dry_run: bool,
     same_count: int = 0,
     archive_enabled: bool = True,
+    label=None,
+    columns=None,
+    steam64=None,
 ) -> None:
+    label = label or (lambda account_id: str(account_id))
+    columns = columns or (lambda account_id: ("", ""))
+    archived_ids = {member.account_id for task in tasks for member in task.group.accounts}
     overwrite = sum(1 for action in actions if action.kind == "overwrite")
     unchanged = sum(1 for action in actions if action.kind == "unchanged")
     skipped = sum(1 for action in actions if action.kind == "skip")
@@ -216,7 +223,7 @@ def print_plan(
             group = task.group
             ui.detail(
                 f"归档 {util.date_label(group.date, '无日期')}",
-                f"指纹 {group.short} · {group.count} 个账号 · 来源 {group.representative.account_id}（{task.reason}）",
+                f"指纹 {group.short} · {group.count} 个账号 · 来源 {label(group.representative.account_id)}（{task.reason}）",
             )
     elif not archive_enabled:
         ui.detail("归档", "已关闭（可在设置里开启）")
@@ -227,16 +234,26 @@ def print_plan(
     rows = []
     for action in actions:
         account = action.account
+        game_name, account_name = columns(account.account_id)
+        action_text = action.label
+        if action.kind == "overwrite" and account.account_id in archived_ids:
+            action_text = "归档覆盖"
         rows.append(
             [
                 account.account_id,
+                game_name,
+                account_name,
                 util.date_label(account.date, "-"),
                 account.short,
-                action.label,
+                action_text,
                 action.reason,
             ]
         )
-    ui.table(["账号", "旧日期", "旧指纹", "动作", "说明"], rows)
+    ui.table(["账号ID", "游戏名称", "账号名称", "旧日期", "旧指纹", "动作", "说明"], rows)
+    if archived_ids:
+        ui.detail("动作说明", "「归档覆盖」= 覆盖前先把这份旧设置归档（归档成功后才覆盖）")
+    if steam64:
+        steam64([action.account.account_id for action in actions])
     if dry_run:
         ui.info("这是演练模式（--dry-run），没有修改任何文件。")
 
@@ -296,12 +313,17 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
         else:
             actions.append(Action(account, "overwrite", "内容不同"))
 
+    users = steamuser.load_login_users(app.config.userdata)
+    label = steamuser.labeler(app.config, users=users)
     print_plan(
         actions,
         tasks,
         dry_run=dry_run,
         same_count=same_count,
         archive_enabled=app.config.archive_before_overwrite,
+        label=label,
+        columns=lambda account_id: steamuser.columns(account_id, app.config, users=users),
+        steam64=lambda account_ids: steamuser.print_steam64(app.config, account_ids, users=users),
     )
     if dry_run:
         return 0
@@ -334,7 +356,7 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
             return 1
         planned_archives.append((task, entry, created))
         if created:
-            ui.ok(f"已归档 {util.date_label(entry.date or group.date, '无日期')}（来源账号 {representative.account_id}）→ {entry.path}")
+            ui.ok(f"已归档 {util.date_label(entry.date or group.date, '无日期')}（来源账号 {label(representative.account_id)}）→ {entry.path}")
             app.audit(f"archive {entry.name} digest={entry.fingerprint} source={representative.account_id}")
         else:
             ui.info(f"归档里已有相同内容，跳过：{entry.path}")
@@ -344,7 +366,7 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
     for action in actions:
         if action.kind != "overwrite":
             if action.kind == "unchanged":
-                ui.detail(f"账号 {action.account.account_id}", "内容一致，跳过")
+                ui.detail(f"账号 {label(action.account.account_id)}", "内容一致，跳过")
             continue
         account = action.account
         try:
@@ -372,11 +394,11 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
             # 旧版把标记放在账号目录根下，这里顺手搬走，避免 userdata/<ID> 里堆文件
             markers.purge(account.root)
             written += 1
-            ui.step(f"账号 {account.account_id}：已覆盖")
+            ui.step(f"账号 {label(account.account_id)}：已覆盖")
             app.audit(f"sync {account.account_id} digest={source.fp.digest}")
         except OSError as exc:
             failures.append((account, str(exc)))
-            ui.error(f"账号 {account.account_id}：{exc}")
+            ui.error(f"账号 {label(account.account_id)}：{exc}")
 
     ui.blank()
     ui.section("同步结果")
@@ -385,7 +407,7 @@ def run_sync(app, *, force: bool = False, dry_run: bool = False, auto: bool = Fa
     ui.detail("本次新归档", f"{archived_now} 份" + (f"（复用归档 {len(planned_archives) - archived_now} 份）" if planned_archives and archived_now != len(planned_archives) else ""))
     ui.detail("失败", f"{len(failures)} 个账号" if failures else "0 个账号")
     for account, reason in failures:
-        ui.error(f"账号 {account.account_id}：{reason}")
+        ui.error(f"账号 {label(account.account_id)}：{reason}")
 
     if not force and not failures:
         # 同步成功后刷新基准标记：文件名/内容与这次使用的日期、说明保持一致
@@ -554,11 +576,25 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
     base_manifest = app.load_manifest()
 
     ui.blank()
+    users = steamuser.load_login_users(app.config.userdata)
+    label = steamuser.labeler(app.config, users=users)
     rows = []
     for index, account in enumerate(usable, start=1):
         same = "基准" if (account.fp and account.fp.digest == base_fp.digest) else "不同"
-        rows.append([str(index), account.account_id, util.date_label(account.date, "-"), account.short, same])
-    ui.table(["#", "账号", "标记日期", "指纹", "与当前基准"], rows)
+        game_name, account_name = steamuser.columns(account.account_id, app.config, users=users)
+        rows.append(
+            [
+                str(index),
+                account.account_id,
+                game_name,
+                account_name,
+                util.date_label(account.date, "-"),
+                account.short,
+                same,
+            ]
+        )
+    ui.table(["#", "账号ID", "游戏名称", "账号名称", "标记日期", "指纹", "与当前基准"], rows)
+    steamuser.print_steam64(app.config, [account.account_id for account in usable], users=users)
 
     selected: Account | None = None
     if account_id:
@@ -567,7 +603,7 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
                 selected = account
                 break
         if selected is None:
-            ui.error(f"没有找到账号 {account_id}，或该账号没有 730 设置。")
+            ui.error(f"没有找到账号 {label(account_id)}，或该账号没有 730 设置。")
             return 1
     else:
         while True:
@@ -582,7 +618,7 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
 
     assert selected is not None and selected.fp is not None
     ui.blank()
-    ui.detail("来源账号", selected.label)
+    ui.detail("来源账号", f"{label(selected.account_id)} {util.date_label(selected.date, '无日期')}")
     ui.detail(
         "来源指纹",
         f"{selected.fp.short} · {selected.fp.file_count} 个文件 / {selected.fp.key_count} 个设置项",
@@ -665,7 +701,7 @@ def run_extract(app, account_id: str | None = None, *, auto: bool = False) -> in
         account_id=selected.account_id,
     )
     app.audit(f"extract account={selected.account_id} digest={selected.fp.digest} date={date}")
-    ui.ok(f"「最新设置」已更新为账号 {selected.account_id} 的内容")
+    ui.ok(f"「最新设置」已更新为账号 {label(selected.account_id)} 的内容")
     ui.blank()
     ui.warn("下一次同步会用它覆盖所有账号；Steam 云同步仍可能反过来覆盖本地设置。")
 
@@ -750,18 +786,24 @@ def run_rollback(app, entry: archive.ArchiveEntry | None = None, *, auto: bool =
 
     if entry is None:
         ui.blank()
-        rows = [
-            [
-                str(index),
-                item.name,
-                util.date_label(item.date, "-"),
-                item.short,
-                item.source_account or "-",
-                util.note_label(item.note, "-"),
-            ]
-            for index, item in enumerate(entries, start=1)
-        ]
-        ui.table(["#", "归档目录", "日期", "指纹", "来源账号", "说明"], rows)
+        users = steamuser.load_login_users(app.config.userdata)
+        rows = []
+        for index, item in enumerate(entries, start=1):
+            game_name, account_name = steamuser.columns(item.source_account, app.config, users=users)
+            rows.append(
+                [
+                    str(index),
+                    item.name,
+                    util.date_label(item.date, "-"),
+                    item.short,
+                    item.source_account or "-",
+                    game_name,
+                    account_name,
+                    util.note_label(item.note, "-"),
+                ]
+            )
+        ui.table(["#", "归档目录", "日期", "指纹", "来源账号ID", "来源游戏名称", "来源账号名称", "说明"], rows)
+        steamuser.print_steam64(app.config, [item.source_account for item in entries], users=users)
         while True:
             raw = ui.ask("请输入要回退的归档编号（回车取消）", "")
             if not raw:

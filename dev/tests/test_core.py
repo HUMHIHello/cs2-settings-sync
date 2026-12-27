@@ -644,7 +644,7 @@ class ConfigTest(unittest.TestCase):
 
 
 class SteamUserTest(unittest.TestCase):
-    """userdata 账号 ID ↔ SteamID64 / 昵称（本地 loginusers.vdf）。"""
+    """userdata 账号 ID ↔ Steam64ID / 游戏名称（本地 loginusers.vdf）。"""
 
     def test_steam_id_conversion(self) -> None:
         from cs2sync import steamuser
@@ -675,7 +675,7 @@ class SteamUserTest(unittest.TestCase):
             steamuser.describe(
                 "1037580669", account_name=False, steam_id=True, users=users
             ),
-            "1037580669 hum? [SteamID 76561198997846397]",
+            "1037580669 hum? [Steam64ID 76561198997846397]",
         )
         self.assertEqual(steamuser.describe("999", users=users), "999")
 
@@ -697,6 +697,104 @@ class SteamUserTest(unittest.TestCase):
                 users = steamuser.load_login_users()
             self.assertEqual(users["76561198997846397"]["personaname"], "hum?")
             self.assertEqual(users["76561198997846397"]["accountname"], "0zhangshuaibi0")
+
+
+class AccountLabelTest(unittest.TestCase):
+    """账号展示文本：ID + 游戏名称 + 账号名称；识别不到就只显示 ID。"""
+
+    def test_label_with_config(self) -> None:
+        from types import SimpleNamespace
+
+        from cs2sync import steamuser
+
+        users = {"76561198997846397": {"personaname": "hum?", "accountname": "0zhangshuaibi0"}}
+        cfg = SimpleNamespace(show_persona=True, show_account_name=True, show_steam_id=False)
+        self.assertEqual(
+            steamuser.label("1037580669", cfg, users=users),
+            "1037580669 hum?（0zhangshuaibi0）",
+        )
+        self.assertEqual(steamuser.label("最新设置", cfg, users=users), "最新设置")
+        self.assertEqual(steamuser.label("42", cfg, users=users), "42")
+
+    def test_print_plan_uses_columns_for_all_accounts(self) -> None:
+        from cs2sync import sync
+        from cs2sync.accounts import Account
+
+        accounts = [
+            Account(account_id="631992880", root=Path("/x"), folder730=Path("/x/730")),
+            Account(account_id="1037580669", root=Path("/x"), folder730=Path("/x/730")),
+        ]
+        actions = [
+            sync.Action(accounts[0], "skip", "没有 730"),
+            sync.Action(accounts[1], "overwrite", "内容不同"),
+        ]
+        info = {
+            "631992880": ("玩家A", "loginA"),
+            "1037580669": ("hum?", "0zhangshuaibi0"),
+        }
+        captured: list[list[str]] = []
+
+        def steam64(account_ids) -> None:
+            captured.append(list(account_ids))
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            sync.print_plan(
+                actions, [], dry_run=True, columns=lambda account_id: info[account_id], steam64=steam64
+            )
+        text = buffer.getvalue()
+        for name in ("账号ID", "游戏名称", "账号名称", "玩家A", "loginA", "hum?", "0zhangshuaibi0", "631992880"):
+            self.assertIn(name, text)
+        self.assertEqual(captured, [["631992880", "1037580669"]])
+
+    def test_print_steam64_table(self) -> None:
+        from types import SimpleNamespace
+
+        from cs2sync import steamuser
+
+        users = {
+            "76561198592258608": {"personaname": "玩家A", "accountname": "loginA"},
+            "76561198997846397": {"personaname": "hum?", "accountname": "0zhangshuaibi0"},
+        }
+        cfg = SimpleNamespace(show_persona=True, show_account_name=True, show_steam_id=True)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            steamuser.print_steam64(cfg, ["0", "631992880", "1037580669", "999"], users=users)
+        text = buffer.getvalue()
+        self.assertIn("Steam64ID", text)
+        self.assertIn("76561198592258608", text)
+        self.assertIn("76561198997846397", text)
+        # 匿名账号 0 和识别不到的账号不列
+        self.assertNotIn("76561197960265728", text)
+        self.assertNotIn("999", text)
+
+        off = SimpleNamespace(show_persona=True, show_account_name=True, show_steam_id=False)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            steamuser.print_steam64(off, ["1037580669"], users=users)
+        self.assertEqual(buffer.getvalue(), "")
+
+    def test_print_plan_marks_archived_accounts(self) -> None:
+        from cs2sync import sync
+        from cs2sync.accounts import Account, VoteGroup
+        from cs2sync.fingerprint import Fingerprint
+
+        account = Account(account_id="1037580669", root=Path("/x"), folder730=Path("/x/730"))
+        account.fp = Fingerprint("a" * 64, {"x": "y"}, {}, 1)
+        group = VoteGroup("a" * 64, [account])
+        tasks = [sync.ArchiveTask(group, "多数账号的旧设置")]
+        actions = [sync.Action(account, "overwrite", "内容不同")]
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            sync.print_plan(
+                actions,
+                tasks,
+                dry_run=True,
+                columns=lambda _account_id: ("hum?", "0zhangshuaibi0"),
+            )
+        text = buffer.getvalue()
+        self.assertIn("归档覆盖", text)
+        self.assertIn("覆盖前先把这份旧设置归档", text)
 
 
 class ChooseTest(unittest.TestCase):
@@ -891,6 +989,30 @@ class SkipFilesTest(unittest.TestCase):
             self.assertFalse((dst / "remote/voice_ban.dt").exists())
 
 
+class RenameRetryTest(unittest.TestCase):
+    """730 被资源管理器占用时，先重试再给出可读的错误。"""
+
+    def test_retry_until_success(self) -> None:
+        calls: list[tuple] = []
+
+        def side_effect(*args, **kwargs):
+            calls.append(args)
+            if len(calls) < 3:
+                raise PermissionError("拒绝访问")
+            return None
+
+        with mock.patch.object(Path, "rename", side_effect=side_effect), \
+             mock.patch.object(fsutil.time, "sleep"):
+            fsutil._rename_with_retry(Path("a"), Path("b"))
+        self.assertEqual(len(calls), 3)
+
+    def test_retry_still_fails(self) -> None:
+        with mock.patch.object(Path, "rename", side_effect=PermissionError("拒绝访问")), \
+             mock.patch.object(fsutil.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                fsutil._rename_with_retry(Path("a"), Path("b"))
+
+
 class ManifestTest(unittest.TestCase):
     def test_roundtrip(self) -> None:
         from cs2sync import manifest as manifest_mod
@@ -923,13 +1045,18 @@ class OpenerTest(unittest.TestCase):
     def _app(userdata: Path):
         from types import SimpleNamespace
 
+        from cs2sync.fingerprint import empty_fingerprint
+
         return SimpleNamespace(
             config=SimpleNamespace(
                 userdata=userdata,
                 show_persona=True,
                 show_account_name=True,
                 show_steam_id=False,
-            )
+            ),
+            base_fingerprint=empty_fingerprint,
+            base_schema=lambda: None,
+            compute=lambda folder, schema=None: empty_fingerprint(),
         )
 
     def test_open_folder_missing_path(self) -> None:
