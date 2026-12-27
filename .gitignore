@@ -35,3 +35,16 @@ desktop.ini
 dev/tests/.tmp/
 .tmp-tests/
 
+# 本地交接说明（只给 agent 看，不提交）
+请agent查看并维护.txt
+
+# 其他本地临时/缓存兜底
+*.log
+*.tmp
+*.bak
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.cache/
+
